@@ -101,13 +101,26 @@ if [ "$ACTION" = "uninstall" ]; then
     fi
     rm -f "$BIN_UI" "$BIN_DIAG" "$DESKTOP_FILE" "$ICON_FILE" "$MANIFEST"
     rm -rf "$LIBDIR"
-    rmdir "$STATEDIR" 2>/dev/null || true
-    rmdir "$APPDIR" 2>/dev/null || true
-    rmdir "$ICONDIR" 2>/dev/null || true
-    rmdir "$BINDIR" 2>/dev/null || true
-    if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$APPDIR" ]; then
-        update-desktop-database -q "$APPDIR" 2>/dev/null || true
+    if [ -d "$APPDIR" ]; then
+        if [ -z "$(find "$APPDIR" -maxdepth 1 -name '*.desktop' 2>/dev/null)" ]; then
+            rm -f "$APPDIR/mimeinfo.cache"
+        elif command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q "$APPDIR" 2>/dev/null || true
+        fi
     fi
+    ICON_THEME_DIR="$RESOLVED_PREFIX/share/icons/hicolor"
+    if [ -d "$ICON_THEME_DIR" ]; then
+        if [ -z "$(find "$ICON_THEME_DIR" -type f ! -name 'icon-theme.cache' 2>/dev/null)" ]; then
+            rm -f "$ICON_THEME_DIR/icon-theme.cache"
+        elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t "$ICON_THEME_DIR" 2>/dev/null || true
+        fi
+    fi
+    rmdir -p "$STATEDIR" 2>/dev/null || true
+    rmdir -p "$APPDIR" 2>/dev/null || true
+    rmdir -p "$ICONDIR" 2>/dev/null || true
+    rmdir -p "$BINDIR" 2>/dev/null || true
+    rmdir -p "$RESOLVED_PREFIX/lib" 2>/dev/null || true
     echo "Nitrofin removido de $RESOLVED_PREFIX."
     exit 0
 fi

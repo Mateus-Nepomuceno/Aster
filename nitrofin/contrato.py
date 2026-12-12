@@ -82,6 +82,13 @@ class LeituraSensor:
     disponivel: bool
     motivo_indisponivel: str | None = None
 
+    def __post_init__(self) -> None:
+        if self.disponivel:
+            if self.temperatura_c is None:
+                raise ValueError("LeituraSensor disponível exige temperatura_c numérica.")
+            if not (0.0 < self.temperatura_c < 150.0):
+                raise ValueError("temperatura_c fora da faixa plausível (0 < t < 150 °C).")
+
 
 @dataclass(frozen=True)
 class LeituraVentoinha:
@@ -91,6 +98,13 @@ class LeituraVentoinha:
     modo_firmware: ModoVentoinha | None
     disponivel: bool
     motivo_indisponivel: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.disponivel:
+            if self.rpm is None:
+                raise ValueError("LeituraVentoinha disponível exige rpm numérico.")
+            if not (0 <= self.rpm <= 20000):
+                raise ValueError("rpm fora da faixa plausível (0 <= rpm <= 20000).")
 
 
 @dataclass(frozen=True)
@@ -157,6 +171,14 @@ class SnapshotSistema:
     somente_leitura: bool = True
     versao_contrato: str = VERSAO_CONTRATO
     coletado_em: str = field(default_factory=agora_iso)
+
+    def __post_init__(self) -> None:
+        if self.origem not in ("real", "simulado"):
+            raise ValueError(f"origem inválida: {self.origem!r}")
+        if self.somente_leitura and self.recursos_opcionais.controle_fisico_autorizado:
+            raise ValueError(
+                "Snapshot em modo somente leitura não pode marcar controle_fisico_autorizado=True."
+            )
 
     def to_dict(self) -> dict:
         dados = asdict(self)
