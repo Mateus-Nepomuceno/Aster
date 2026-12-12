@@ -1,0 +1,103 @@
+"""Testes de empacotamento reversível do serviço nitrofind em ambiente descartável."""
+
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "instalar-servico.sh"
+
+
+class TesteEmpacotamentoServico(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TemporaryDirectory(prefix="nitrofin-svc-pkg-")
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.prefix = self.base / "opt#com espaco" / "nitrofin"
+        self.systemd_dir = self.base / "systemd#dir"
+
+    def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_recusa_caminhos_na_arvore_imutavel(self):
+        for proibido in ("/usr/local/nitrofin", "/usr/bin", "/lib/nitrofin", "/etc/nitrofin"):
+            res = self._rodar("--prefix", proibido, "--systemd-dir", str(self.systemd_dir), "--dry-run")
+            self.assertNotEqual(res.returncode, 0, f"Deveria recusar prefixo {proibido}")
+
+        res_sd = self._rodar("--prefix", str(self.prefix), "--systemd-dir", "/usr/lib/systemd/system", "--dry-run")
+        self.assertNotEqual(res_sd.returncode, 0, "Deveria recusar unit sob /usr")
+
+    def test_dry_run_nao_cria_arquivos(self):
+        res = self._rodar(
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+            "--dry-run",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse(self.systemd_dir.exists())
+
+    def test_instalar_validar_hardening_atualizar_e_remover_sem_residuos(self):
+        res_inst = self._rodar(
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        self.assertEqual(res_inst.returncode, 0, res_inst.stderr)
+
+        bin_daemon = self.prefix / "bin" / "nitrofind"
+        unit = self.systemd_dir / "nitrofind.service"
+        manifesto = self.prefix / "share" / "manifest-servico.txt"
+        libdir = self.prefix / "lib" / "nitrofin"
+
+        for esperado in (bin_daemon, unit, manifesto, libdir):
+            self.assertTrue(esperado.exists(), f"Esperava existir: {esperado}")
+
+        texto_unit = unit.read_text(encoding="utf-8")
+        self.assertNotIn("@BINDIR@", texto_unit)
+        self.assertIn(f"ExecStart={bin_daemon} --socket /run/nitrofin/nitrofind.sock", texto_unit)
+        self.assertIn(f"ExecStopPost=-{bin_daemon} --restore-auto", texto_unit)
+        for diretiva in (
+            "ProtectSystem=strict",
+            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin",
+            "ProtectHome=yes",
+            "PrivateTmp=yes",
+            "ProtectKernelModules=yes",
+            "NoNewPrivileges=yes",
+            "RestrictAddressFamilies=AF_UNIX",
+        ):
+            self.assertIn(diretiva, texto_unit)
+
+        # Atualização idempotente
+        res_upd = self._rodar(
+            "--update",
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        self.assertEqual(res_upd.returncode, 0, res_upd.stderr)
+        self.assertTrue(bin_daemon.exists())
+
+        # Remoção limpa sem resíduos
+        res_rm = self._rodar(
+            "--uninstall",
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        self.assertEqual(res_rm.returncode, 0, res_rm.stderr)
+        restantes_prefix = list(self.prefix.rglob("*")) if self.prefix.exists() else []
+        restantes_sd = list(self.systemd_dir.rglob("*")) if self.systemd_dir.exists() else []
+        self.assertEqual(restantes_prefix, [], f"Resíduos no prefixo: {restantes_prefix}")
+        self.assertEqual(restantes_sd, [], f"Resíduos no systemd-dir: {restantes_sd}")
+
+
+if __name__ == "__main__":
+    unittest.main()
