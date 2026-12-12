@@ -124,7 +124,11 @@ class ControladorPwmAcer:
         return pasta
 
     def _validar_alvo_escrita(self, pasta_acer: Path, nome_arquivo: str) -> Path:
-        """Garante lista fechada, ausência de traversal, contenção em `sys_root` e `S_ISREG`."""
+        """Valida whitelist, ausência de traversal e contenção em `sys_root` e no `hwmon` `acer`.
+
+        Retorna o caminho canônico do arquivo folha dentro do diretório `hwmon`
+        resolvido para abertura posterior sem `O_CREAT` e com `O_NOFOLLOW`.
+        """
         if (
             not isinstance(nome_arquivo, str)
             or nome_arquivo not in ARQUIVOS_PWM_AUTORIZADOS
@@ -136,32 +140,28 @@ class ControladorPwmAcer:
                 f"Arquivo não autorizado para escrita PWM: {nome_arquivo!r}"
             )
 
-        alvo = pasta_acer / nome_arquivo
-        if not _dentro_da_base(alvo, self.sys_root):
+        if not _dentro_da_base(pasta_acer, self.sys_root):
+            raise ErroControle("Caminho do hwmon 'acer' escapou de sys_root.")
+
+        raiz_hwmon = Path(os.path.realpath(pasta_acer))
+        if not _dentro_da_base(raiz_hwmon, self.sys_root):
+            raise ErroControle("Diretório real do hwmon 'acer' escapou de sys_root.")
+
+        alvo_folha = raiz_hwmon / nome_arquivo
+        if not _dentro_da_base(alvo_folha, self.sys_root):
             raise ErroControle(
                 f"Symlink ou caminho fora de sys_root rejeitado para {nome_arquivo!r}."
             )
 
-        # Garante que o alvo resolvido permanece dentro do diretório hwmon Acer resolvido.
-        raiz_hwmon = os.path.realpath(pasta_acer)
-        alvo_real = os.path.realpath(alvo)
-        prefixo_hwmon = raiz_hwmon if raiz_hwmon.endswith(os.sep) else raiz_hwmon + os.sep
+        raiz_str = os.path.realpath(raiz_hwmon)
+        alvo_real = os.path.realpath(alvo_folha)
+        prefixo_hwmon = raiz_str if raiz_str.endswith(os.sep) else raiz_str + os.sep
         if not alvo_real.startswith(prefixo_hwmon):
             raise ErroControle(
                 f"Arquivo {nome_arquivo!r} escapou do diretório hwmon 'acer'."
             )
 
-        try:
-            info = alvo.stat()
-        except FileNotFoundError as exc:
-            raise ErroControle(f"Atributo PWM ausente: {nome_arquivo}.") from exc
-        except OSError as exc:
-            raise ErroControle(f"Não foi possível inspecionar {nome_arquivo}: {exc}") from exc
-
-        if not stat.S_ISREG(info.st_mode):
-            raise ErroControle(f"Atributo {nome_arquivo!r} não é arquivo regular.")
-
-        return alvo
+        return alvo_folha
 
     def _escrever_inteiro(
         self,
@@ -172,18 +172,40 @@ class ControladorPwmAcer:
         minimo: int,
         maximo: int,
     ) -> int | None:
-        """Escreve um inteiro validado no atributo autorizado e lê o retorno para confirmação."""
+        """Escreve um inteiro validado usando `O_WRONLY | O_NOFOLLOW` + `os.fstat(fd)` (sem `O_CREAT`)."""
         if isinstance(valor, bool) or not isinstance(valor, int) or not (minimo <= valor <= maximo):
             raise ComandoInvalidoControle(
                 f"Valor {valor!r} fora da faixa permitida ({minimo}..{maximo}) para {nome_arquivo}."
             )
 
         alvo = self._validar_alvo_escrita(pasta_acer, nome_arquivo)
+        flags = os.O_WRONLY | os.O_NOFOLLOW
         try:
-            with alvo.open("w", encoding="ascii") as fh:
-                fh.write(f"{valor}\n")
+            fd = os.open(alvo, flags)
+        except FileNotFoundError as exc:
+            raise ErroControle(f"Atributo PWM ausente: {nome_arquivo}.") from exc
+        except OSError as exc:
+            raise ErroControle(f"Falha ao abrir {nome_arquivo} sem seguir symlink: {exc}") from exc
+
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ErroControle(f"Atributo {nome_arquivo!r} não é arquivo regular.")
+            try:
+                os.ftruncate(fd, 0)
+            except OSError:
+                # Em atributos virtuais kernfs/sysfs reais, ftruncate pode ser no-op ou EINVAL.
+                pass
+            payload = f"{valor}\n".encode("ascii")
+            escrito = os.write(fd, payload)
+            if escrito != len(payload):
+                raise ErroControle(f"Escrita incompleta em {nome_arquivo}.")
+        except ErroControle:
+            raise
         except OSError as exc:
             raise ErroControle(f"Falha ao escrever {valor} em {nome_arquivo}: {exc}") from exc
+        finally:
+            os.close(fd)
 
         lido, _ = ler_inteiro_sysfs(alvo, sys_root=self.sys_root)
         return lido

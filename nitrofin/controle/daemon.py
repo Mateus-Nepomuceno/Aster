@@ -226,11 +226,15 @@ class ControladorVentoinhas:
         try:
             res = self._pwm.aplicar_automatico()
             if not res.retorno_confirmado:
-                motivo = f"{motivo} (retorno pwm_enable não confirmado na leitura)."
+                erro_hw = (
+                    f"Retorno pwm_enable=2 não confirmado em {res.hwmon_acer} "
+                    f"(pwm1_enable={res.pwm1_enable_lido}, pwm2_enable={res.pwm2_enable_lido})."
+                )
         except ErroControle as exc:
             erro_hw = str(exc)
-            if propagar_erro_hw:
-                raise
+
+        if erro_hw is not None and propagar_erro_hw:
+            raise ErroControle(f"Falha ao restaurar modo automático do firmware: {erro_hw}")
 
         self._modo_configurado = "auto"
         self._manual_cpu_req = None
@@ -275,17 +279,27 @@ class ControladorVentoinhas:
     def restaurar_automatico(
         self,
         motivo: str = "Recuperação imediata: controle devolvido ao automático do firmware.",
+        *,
+        propagar_erro_hw: bool = True,
     ) -> EstadoControleVentoinhas:
         with self._lock:
             return self._restaurar_automatico_interno(
                 motivo,
                 zerar_falhas=True,
-                propagar_erro_hw=False,
+                propagar_erro_hw=propagar_erro_hw,
             )
 
     def definir_maximo(self) -> EstadoControleVentoinhas:
         with self._lock:
-            self._pwm.aplicar_maximo()
+            try:
+                self._pwm.aplicar_maximo()
+            except ErroControle:
+                self._restaurar_automatico_interno(
+                    "Falha parcial ao acionar modo máximo; rollback para automático executado.",
+                    zerar_falhas=False,
+                    propagar_erro_hw=False,
+                )
+                raise
             self._modo_configurado = "max"
             self._manual_cpu_req = 100
             self._manual_gpu_req = 100
@@ -316,7 +330,6 @@ class ControladorVentoinhas:
                     "Sem fonte térmica válida: controle manual não pode ser habilitado."
                 )
 
-            self._falhas_sensor = 0
             instante = self._mono()
             decisao = self._motor.avaliar_manual(
                 cpu_req,
@@ -325,13 +338,27 @@ class ControladorVentoinhas:
                 temp_gpu,
                 instante_s=instante,
             )
+
+            try:
+                if decisao.emergencia_termica:
+                    self._pwm.aplicar_maximo()
+                else:
+                    self._pwm.aplicar_manual(decisao.aplicado_cpu_pct, decisao.aplicado_gpu_pct)
+            except ErroControle:
+                self._restaurar_automatico_interno(
+                    "Falha parcial ao aplicar modo manual; rollback para automático executado.",
+                    zerar_falhas=False,
+                    propagar_erro_hw=False,
+                )
+                raise
+
+            self._falhas_sensor = 0
             self._modo_configurado = "manual"
             self._manual_cpu_req = cpu_req
             self._manual_gpu_req = gpu_req
             self._preset_curva = None
 
             if decisao.emergencia_termica:
-                self._pwm.aplicar_maximo()
                 return self._atualizar_estado(
                     modo="max",
                     alvo_cpu_pct=decisao.alvo_cpu_pct,
@@ -343,7 +370,6 @@ class ControladorVentoinhas:
                     ultimo_evento=decisao.motivo,
                 )
 
-            self._pwm.aplicar_manual(decisao.aplicado_cpu_pct, decisao.aplicado_gpu_pct)
             return self._atualizar_estado(
                 modo="manual",
                 alvo_cpu_pct=decisao.alvo_cpu_pct,
@@ -398,6 +424,30 @@ class ControladorVentoinhas:
                     "Sem fonte térmica válida: curva térmica não pode ser habilitada."
                 )
 
+            self._motor.canal_cpu.resetar()
+            self._motor.canal_gpu.resetar()
+            instante = self._mono()
+            decisao = self._motor.avaliar_curva(
+                curva_cpu,
+                curva_gpu,
+                temp_cpu,
+                temp_gpu,
+                instante_s=instante,
+            )
+
+            try:
+                if decisao.emergencia_termica:
+                    self._pwm.aplicar_maximo()
+                else:
+                    self._pwm.aplicar_manual(decisao.aplicado_cpu_pct, decisao.aplicado_gpu_pct)
+            except ErroControle:
+                self._restaurar_automatico_interno(
+                    "Falha parcial ao aplicar curva térmica; rollback para automático executado.",
+                    zerar_falhas=False,
+                    propagar_erro_hw=False,
+                )
+                raise
+
             self._falhas_sensor = 0
             self._modo_configurado = "curva"
             self._preset_curva = nome_preset
@@ -405,10 +455,31 @@ class ControladorVentoinhas:
             self._curva_gpu = curva_gpu
             self._manual_cpu_req = None
             self._manual_gpu_req = None
-            self._motor.canal_cpu.resetar()
-            self._motor.canal_gpu.resetar()
 
-            return self._aplicar_tick_curva_ou_emergencia(temp_cpu, temp_gpu)
+            if decisao.emergencia_termica:
+                return self._atualizar_estado(
+                    modo="max",
+                    alvo_cpu_pct=decisao.alvo_cpu_pct,
+                    alvo_gpu_pct=decisao.alvo_gpu_pct,
+                    aplicado_cpu_pct=100,
+                    aplicado_gpu_pct=100,
+                    preset_curva=self._preset_curva,
+                    piso_seguranca_ativo=True,
+                    emergencia_termica=True,
+                    ultimo_evento=decisao.motivo,
+                )
+
+            return self._atualizar_estado(
+                modo="curva",
+                alvo_cpu_pct=decisao.alvo_cpu_pct,
+                alvo_gpu_pct=decisao.alvo_gpu_pct,
+                aplicado_cpu_pct=decisao.aplicado_cpu_pct,
+                aplicado_gpu_pct=decisao.aplicado_gpu_pct,
+                preset_curva=self._preset_curva,
+                piso_seguranca_ativo=decisao.piso_seguranca_ativo,
+                emergencia_termica=False,
+                ultimo_evento=decisao.motivo,
+            )
 
     def _aplicar_tick_curva_ou_emergencia(
         self,
@@ -804,7 +875,8 @@ class ServidorSocketNitrofind:
                     pass
                 self._sock = None
             self.controlador.restaurar_automatico(
-                "Encerramento do serviço nitrofind: controle devolvido ao firmware automático."
+                "Encerramento do serviço nitrofind: controle devolvido ao firmware automático.",
+                propagar_erro_hw=False,
             )
             try:
                 if self.socket_path.exists() and stat.S_ISSOCK(self.socket_path.lstat().st_mode):
@@ -863,6 +935,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = ControladorPwmAcer(sys_root).aplicar_automatico()
         except ErroControle as exc:
             print(f"nitrofind --restore-auto falhou: {exc}", file=sys.stderr)
+            return 1
+        if not res.retorno_confirmado:
+            print(
+                f"nitrofind --restore-auto falhou: retorno pwm_enable=2 não confirmado em {res.hwmon_acer} "
+                f"(pwm1_enable={res.pwm1_enable_lido}, pwm2_enable={res.pwm2_enable_lido}).",
+                file=sys.stderr,
+            )
             return 1
         print(
             f"nitrofind: modo automático restaurado em {res.hwmon_acer} "
