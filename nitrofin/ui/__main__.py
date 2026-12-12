@@ -2,7 +2,8 @@
 
 Exemplos:
     python3 -B -m nitrofin.ui --simulado gpu_suspensa
-    python3 -B -m nitrofin.ui --simulado conflito_energia
+    python3 -B -m nitrofin.ui --simulado gpu_suspensa --simulado-controle ativo_auto
+    python3 -B -m nitrofin.ui --simulado conflito_energia --simulado-controle carga_alta_piso
     python3 -B -m nitrofin.ui
 """
 
@@ -14,19 +15,15 @@ import sys
 from collections.abc import Sequence
 
 from nitrofin.contrato import ProvedorLeitura
+from nitrofin.controle_contrato import ProtocoloClienteControle
+from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
 from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
 
 
 def resolver_provedor(
     cenario_simulado: str | None = None,
 ) -> tuple[ProvedorLeitura, str | None]:
-    """Retorna o provedor de leitura e uma eventual mensagem de fallback.
-
-    Quando `cenario_simulado` é informado, instancia `ProvedorFicticio`.
-    Caso contrário, tenta carregar `ProvedorAcerLinux` do adaptador real e,
-    se ainda não estiver integrado nesta branch, cai graciosamente para
-    `ProvedorFicticio("gpu_suspensa")` sinalizando o fallback.
-    """
+    """Retorna o provedor de leitura e uma eventual mensagem de fallback."""
     if cenario_simulado is not None:
         return ProvedorFicticio(cenario_simulado), None
 
@@ -46,10 +43,36 @@ def resolver_provedor(
     return ProvedorFicticio("gpu_suspensa"), aviso
 
 
+def resolver_cliente_controle(
+    cenario_simulado_controle: str | None = None,
+) -> tuple[ProtocoloClienteControle | None, str | None]:
+    """Resolve o cliente de controle de ventoinhas com fallback gracioso para somente leitura."""
+    if cenario_simulado_controle is not None:
+        return ClienteControleFicticio(cenario_simulado_controle), None
+
+    for modulo_nome in ("nitrofin.controle", "nitrofin.controle.cliente"):
+        try:
+            modulo = importlib.import_module(modulo_nome)
+        except ImportError:
+            continue
+        classe = getattr(modulo, "ClienteControleSocket", None)
+        if classe is None:
+            continue
+        try:
+            cliente = classe()
+            if cliente.disponivel():
+                return cliente, None
+        except Exception:
+            return None, None
+        return None, None
+
+    return None, None
+
+
 def criar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nitrofin.ui",
-        description="Painel GNOME somente leitura do Nitrofin (GTK 4 + libadwaita).",
+        description="Painel GNOME do Nitrofin (GTK 4 + libadwaita).",
     )
     parser.add_argument(
         "--simulado",
@@ -59,8 +82,20 @@ def criar_parser() -> argparse.ArgumentParser:
         choices=CENARIOS_DISPONIVEIS,
         metavar="CENARIO",
         help=(
-            "Executa com dados simulados do ProvedorFicticio. "
+            "Executa com telemetria simulada do ProvedorFicticio. "
             f"Cenários: {', '.join(CENARIOS_DISPONIVEIS)}."
+        ),
+    )
+    parser.add_argument(
+        "--simulado-controle",
+        nargs="?",
+        const="ativo_auto",
+        default=None,
+        choices=CENARIOS_CONTROLE_FICTICIO,
+        metavar="CENARIO_CONTROLE",
+        help=(
+            "Conecta a interface ao ClienteControleFicticio em memória. "
+            f"Cenários: {', '.join(CENARIOS_CONTROLE_FICTICIO)}."
         ),
     )
     parser.add_argument(
@@ -82,11 +117,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if aviso_fallback:
         print(aviso_fallback, file=sys.stderr)
 
+    cliente_controle, aviso_controle = resolver_cliente_controle(args.simulado_controle)
+    if aviso_controle:
+        print(aviso_controle, file=sys.stderr)
+
     from nitrofin.ui.app import AplicacaoNitrofin
 
     app = AplicacaoNitrofin(
         provedor=provedor,
         intervalo_segundos=args.intervalo,
+        cliente_controle=cliente_controle,
     )
     return int(app.run([]))
 

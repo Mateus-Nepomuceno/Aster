@@ -95,3 +95,21 @@
 .nitrofin-notice-label {
   opacity: 0.85;
 }
+
+.nitrofin-control-panel {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.12);
+}
+
+.nitrofin-slider-value {
+  min-width: 44px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nitrofin-control-actions {
+  margin-top: 6px;
+}
+
