@@ -17,7 +17,6 @@ set -euo pipefail
 APP_ID="io.github.mateusnepomuceno.Nitrofin"
 ACTION="install"
 DRY_RUN=0
-PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}"
 # Padrão segue hierarquia ~/.local (bin/, lib/nitrofin/, share/...)
 PREFIX="${HOME}/.local"
 
@@ -168,8 +167,12 @@ fi
 EOF
 chmod 0755 "$BIN_UI"
 
-sed "s#@BINDIR@#$BINDIR#g" \
-    "$REPO_ROOT/packaging/$APP_ID.desktop.in" > "$DESKTOP_FILE"
+python3 -B -c '
+import pathlib, sys
+src, dst, bindir = sys.argv[1], sys.argv[2], sys.argv[3]
+text = pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir)
+pathlib.Path(dst).write_text(text, encoding="utf-8")
+' "$REPO_ROOT/packaging/$APP_ID.desktop.in" "$DESKTOP_FILE" "$BINDIR"
 chmod 0644 "$DESKTOP_FILE"
 
 cp "$REPO_ROOT/packaging/$APP_ID.svg" "$ICON_FILE"
