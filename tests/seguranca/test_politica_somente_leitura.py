@@ -119,6 +119,9 @@ PADROES_PROIBIDOS_PRODUCAO = (
     "systemctl enable",
     "systemctl start",
     "systemctl daemon-reload",
+    "set-property",
+    "setactiveprofile",
+    "holdprofile",
 )
 
 CAMPOS_DMI_SENSIVEIS = (

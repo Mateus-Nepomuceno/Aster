@@ -189,6 +189,26 @@ class TesteDiagnosticoFalhasEPermissoes(unittest.TestCase):
         self.assertIn("Sistema     Temperatura 59 °C", saida)
         self.assertNotIn(MARCADOR_FORA_SYSFS, saida)
 
+    def test_diagnostico_bloqueia_symlink_externo_em_campos_textuais_e_rpm_extremo(self) -> None:
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_acer_completo(fan_cpu_rpm=25000, fan_gpu_rpm=3600)
+            externo = arvore.criar_arquivo_externo("segredo_dmi.txt", MARCADOR_FORA_SYSFS)
+            arvore.criar_symlink("class/dmi/id/product_name", externo)
+            arvore.criar_symlink("class/platform-profile/platform-profile-3/profile", externo)
+            saida = diagnostico(arvore.raiz)
+
+        self.assertNotIn(MARCADOR_FORA_SYSFS, saida)
+        self.assertIn("Equipamento  Acer indisponível", saida)
+        self.assertIn("Perfil térmico (Acer)  indisponível", saida)
+        self.assertIn("CPU         Temperatura 65 °C  ·  Ventoinha indisponível", saida)
+        self.assertIn("GPU         Temperatura 54 °C  ·  Ventoinha 3600 rpm", saida)
+        self.assertNotIn("25000 rpm", saida)
+
+    def test_diagnostico_expoe_entrypoint_main(self) -> None:
+        from diagnostico import nitrofin as modulo_diag
+
+        self.assertTrue(callable(getattr(modulo_diag, "main", None)))
+
     def test_privacidade_diagnostico_omite_seriais_e_uuid_mesmo_se_presentes(self) -> None:
         with ArvoreSysfsFicticia() as arvore:
             arvore.popular_acer_completo()
@@ -284,6 +304,27 @@ class TesteContratoPrivacidadeEImutabilidade(unittest.TestCase):
             self.assertEqual(formatar_temperatura_pt(gpu.temperatura_c), "Indisponível")
             self.assertTrue(bool(gpu.motivo_indisponivel))
 
+    def test_coerencia_capacidades_ficticio_sensores_ausentes_e_validacao_contrato(self) -> None:
+        prov = ProvedorFicticio("sensores_ausentes")
+        snap = prov.coletar_snapshot()
+        caps = prov.capacidades()
+        self.assertFalse(snap.energia_sistema.disponivel)
+        self.assertFalse(caps["energia_sistema"])
+
+        with self.assertRaises(ValueError):
+            LeituraSensor("gpu", "GPU", 0.0, True)
+        with self.assertRaises(ValueError):
+            LeituraSensor("cpu", "CPU", 150.0, True)
+        with self.assertRaises(ValueError):
+            LeituraVentoinha("cpu", "Ventoinha CPU", 20001, "auto", True)
+        with self.assertRaises(ValueError):
+            SnapshotSistema(
+                origem="real",
+                equipamento=IdentificacaoEquipamento(),
+                recursos_opcionais=EstadoRecursosOpcionais(controle_fisico_autorizado=True),
+                somente_leitura=True,
+            )
+
     def test_defaults_seguros_das_estruturas_do_contrato(self) -> None:
         snap = SnapshotSistema(origem="simulado", equipamento=IdentificacaoEquipamento())
         self.assertTrue(snap.somente_leitura)
@@ -315,23 +356,203 @@ SCRIPT_INSTALACAO = RAIZ_REPO / "scripts" / "instalar-usuario.sh"
 
 
 class TesteIntegracaoSegundaRodada(unittest.TestCase):
-    """Ganchos prontos para validar adaptador Linux, UI e reversão após o merge em develop."""
+    """Validação independente da 2ª rodada (adaptador Linux, painel UI e empacotamento)."""
+
+    @staticmethod
+    def _leitor_tuned_indisponivel():
+        from nitrofin.adaptador.tuned import LeitorTuneD, ResultadoComando
+
+        return LeitorTuneD(
+            dbus_reader=lambda: None,
+            command_runner=lambda _args, _timeout: ResultadoComando(127, stderr="ausente"),
+        )
 
     @unittest.skipUnless(
         _modulo_disponivel("nitrofin.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_segunda_rodada_adaptador_linux_disponivel_e_contrato(self) -> None:
-        adaptador = importlib.import_module("nitrofin.adaptador")
-        self.assertIsNotNone(adaptador)
+        from nitrofin.adaptador import ProvedorAcerLinux
+        from nitrofin.adaptador.tuned import DadosDBusPowerProfiles, LeitorTuneD
+
+        leitor_conflito = LeitorTuneD(
+            dbus_reader=lambda: DadosDBusPowerProfiles(
+                ativo="power-saver",
+                perfis=("power-saver", "balanced", "performance"),
+                drivers=("tuned",),
+            )
+        )
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_acer_completo(
+                indice_hwmon=19,
+                indice_perfil=6,
+                perfil_ativo="performance",
+                temp_gpu_mc=0,
+                fan_gpu_rpm=0,
+                dgpu_estado="suspended",
+            )
+            arvore.tornar_arvore_somente_leitura()
+            antes = arvore.inventario_arquivos()
+
+            provedor = ProvedorAcerLinux(
+                arvore.raiz,
+                leitor_energia=leitor_conflito,
+                permitir_fallback_cpu=False,
+            )
+            self.assertIsInstance(provedor, ProvedorLeitura)
+            snap = provedor.coletar_snapshot()
+            depois = arvore.inventario_arquivos()
+
+        self.assertEqual(antes, depois, msg="ProvedorAcerLinux alterou arquivos na árvore sysfs.")
+        self.assertEqual(snap.origem, "simulado")
+        self.assertTrue(snap.somente_leitura)
+        self.assertFalse(snap.recursos_opcionais.controle_fisico_autorizado)
+
+        gpu = next(s for s in snap.sensores if s.chave == "gpu")
+        self.assertFalse(gpu.disponivel)
+        self.assertIsNone(gpu.temperatura_c)
+        fan_gpu = next(v for v in snap.ventoinhas if v.chave == "gpu")
+        self.assertTrue(fan_gpu.disponivel)
+        self.assertEqual(fan_gpu.rpm, 0)
+
+        self.assertEqual(snap.perfil_termico.fonte, "acer-wmi")
+        self.assertEqual(snap.perfil_termico.ativo, "performance")
+        self.assertEqual(snap.energia_sistema.servico, "tuned-ppd")
+        self.assertEqual(snap.energia_sistema.perfil_ativo, "power-saver")
+        self.assertIsNotNone(snap.energia_sistema.conflito_potencial)
+
+        serializado = json.dumps(snap.to_dict(), ensure_ascii=False)
+        for campo, valor_sensivel in MARCADORES_SENSIVEIS_FICTICIOS.items():
+            self.assertNotIn(valor_sensivel, serializado, msg=f"Adaptador vazou {campo}")
+        self.assertIsNone(REGEX_UUID.search(serializado))
+
+    @unittest.skipUnless(
+        _modulo_disponivel("nitrofin.adaptador"),
+        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+    )
+    def test_adaptador_tolera_tuned_ausente_e_eacces_sem_excecao(self) -> None:
+        from nitrofin.adaptador import ProvedorAcerLinux
+
+        if E_ROOT:
+            self.skipTest("Permissão 0000 é ignorada quando executado como root.")
+
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_permissao_negada_eacces()
+            provedor = ProvedorAcerLinux(
+                arvore.raiz,
+                leitor_energia=self._leitor_tuned_indisponivel(),
+                permitir_fallback_cpu=False,
+            )
+            snap = provedor.coletar_snapshot()
+
+        self.assertFalse(snap.energia_sistema.disponivel)
+        self.assertIsNone(snap.energia_sistema.perfil_ativo)
+        cpu = next(s for s in snap.sensores if s.chave == "cpu")
+        gpu = next(s for s in snap.sensores if s.chave == "gpu")
+        self.assertFalse(cpu.disponivel)
+        self.assertTrue(gpu.disponivel)
+        self.assertEqual(gpu.temperatura_c, 52.0)
+
+    @unittest.skipUnless(
+        _modulo_disponivel("nitrofin.adaptador"),
+        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+    )
+    def test_adaptador_descarta_rpm_acima_do_teto_sem_explodir_contrato(self) -> None:
+        """Regressão bloqueante: RPM > 20000 deve ser descartado, não disparar ValueError."""
+        from nitrofin.adaptador import ProvedorAcerLinux
+
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_acer_completo(fan_cpu_rpm=25000, fan_gpu_rpm=3600)
+            provedor = ProvedorAcerLinux(
+                arvore.raiz,
+                leitor_energia=self._leitor_tuned_indisponivel(),
+                permitir_fallback_cpu=False,
+            )
+            snap = provedor.coletar_snapshot()
+
+        fan_cpu = next(v for v in snap.ventoinhas if v.chave == "cpu")
+        fan_gpu = next(v for v in snap.ventoinhas if v.chave == "gpu")
+        self.assertFalse(fan_cpu.disponivel)
+        self.assertIsNone(fan_cpu.rpm)
+        self.assertTrue(fan_gpu.disponivel)
+        self.assertEqual(fan_gpu.rpm, 3600)
+
+    @unittest.skipUnless(
+        _modulo_disponivel("nitrofin.adaptador"),
+        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+    )
+    def test_adaptador_contem_symlinks_fora_de_sys_root_e_nao_vaza_arquivo_externo(self) -> None:
+        """Regressão bloqueante: symlinks fora de sys_root devem ser rejeitados."""
+        from nitrofin.adaptador import ProvedorAcerLinux
+
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_acer_completo()
+            externo = arvore.criar_arquivo_externo("segredo_adaptador.txt", MARCADOR_FORA_SYSFS)
+            arvore.criar_symlink("class/dmi/id/product_name", externo)
+            arvore.criar_symlink("class/platform-profile/platform-profile-3/profile", externo)
+            provedor = ProvedorAcerLinux(
+                arvore.raiz,
+                leitor_energia=self._leitor_tuned_indisponivel(),
+                permitir_fallback_cpu=False,
+            )
+            snap = provedor.coletar_snapshot()
+
+        serializado = json.dumps(snap.to_dict(), ensure_ascii=False)
+        self.assertNotIn(
+            MARCADOR_FORA_SYSFS,
+            serializado,
+            msg="ProvedorAcerLinux seguiu symlink para fora de sys_root e vazou arquivo externo.",
+        )
+        self.assertIsNone(snap.equipamento.modelo)
+        self.assertFalse(snap.perfil_termico.disponivel)
+
+    @unittest.skipUnless(
+        _modulo_disponivel("nitrofin.adaptador"),
+        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+    )
+    def test_adaptador_descarta_bordas_de_arredondamento_temperatura_sem_explodir_contrato(self) -> None:
+        """Regressão bloqueante: 1..4 m°C e 149995..149999 m°C não podem gerar ValueError."""
+        from nitrofin.adaptador import ProvedorAcerLinux
+
+        for temp_mc in (1, 4, 149995, 149999):
+            with self.subTest(temp_mc=temp_mc):
+                with ArvoreSysfsFicticia() as arvore:
+                    arvore.popular_acer_completo(temp_cpu_mc=temp_mc)
+                    provedor = ProvedorAcerLinux(
+                        arvore.raiz,
+                        leitor_energia=self._leitor_tuned_indisponivel(),
+                        permitir_fallback_cpu=False,
+                    )
+                    snap = provedor.coletar_snapshot()
+
+                cpu = next(s for s in snap.sensores if s.chave == "cpu")
+                self.assertFalse(cpu.disponivel)
+                self.assertIsNone(cpu.temperatura_c)
 
     @unittest.skipUnless(
         _modulo_disponivel("nitrofin.ui"),
         "Aguardando integração da branch feature/painel-gnome-gtk4 (Elisa) em develop.",
     )
     def test_segunda_rodada_painel_ui_importavel_sem_root(self) -> None:
-        ui = importlib.import_module("nitrofin.ui")
-        self.assertIsNotNone(ui)
+        from nitrofin.adaptador import ProvedorAcerLinux
+        from nitrofin.ui.modelo import construir_estado_painel
+
+        with ArvoreSysfsFicticia() as arvore:
+            arvore.popular_gpu_suspensa(temp_gpu_zero=True, fan_gpu_zero=True)
+            provedor = ProvedorAcerLinux(
+                arvore.raiz,
+                leitor_energia=self._leitor_tuned_indisponivel(),
+                permitir_fallback_cpu=False,
+            )
+            estado = construir_estado_painel(provedor.coletar_snapshot())
+
+        self.assertTrue(estado.somente_leitura)
+        self.assertFalse(estado.controles_escrita_expostos)
+        self.assertTrue(estado.eh_simulado)
+        gpu = next(s for s in estado.sensores if s.chave == "gpu")
+        self.assertFalse(gpu.disponivel)
+        self.assertEqual(gpu.valor_texto, "Indisponível")
+        self.assertNotIn("0 °C", gpu.valor_texto)
 
     @unittest.skipUnless(
         SCRIPT_INSTALACAO.is_file(),
@@ -351,6 +572,17 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 "PREFIX": str(prefixo),
             }
 
+            for proibido in ("/usr", "/usr/local", "/etc", "/"):
+                recusa = subprocess.run(
+                    ["bash", str(SCRIPT_INSTALACAO), "--prefix", proibido, "--dry-run"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertNotEqual(recusa.returncode, 0, msg=f"Instalador deveria recusar {proibido}")
+
             instalar = subprocess.run(
                 ["bash", str(SCRIPT_INSTALACAO), "--prefix", str(prefixo)],
                 env=env,
@@ -369,6 +601,24 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 msg="Instalação não criou artefatos no prefixo descartável.",
             )
 
+            # Atualização deve limpar arquivos obsoletos sob lib/nitrofin
+            obsoleto = prefixo / "lib" / "nitrofin" / "nitrofin" / "_obsoleto_teste.py"
+            obsoleto.write_text("# lixo\n", encoding="utf-8")
+            atualizar = subprocess.run(
+                ["bash", str(SCRIPT_INSTALACAO), "--update", "--prefix", str(prefixo)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(
+                atualizar.returncode,
+                0,
+                msg=f"Atualização descartável falhou: {atualizar.stderr}\n{atualizar.stdout}",
+            )
+            self.assertFalse(obsoleto.exists(), msg="--update deixou arquivo obsoleto em lib/nitrofin.")
+
             desinstalar = subprocess.run(
                 ["bash", str(SCRIPT_INSTALACAO), "--uninstall", "--prefix", str(prefixo)],
                 env=env,
@@ -383,7 +633,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 msg=f"Remoção descartável falhou: {desinstalar.stderr}\n{desinstalar.stdout}",
             )
 
-            arquivos_restantes = [p for p in prefixo.rglob("*") if p.is_file() or p.is_symlink()]
+            arquivos_restantes = [p for p in prefixo.rglob("*") if p.is_file() or p.is_symlink()] if prefixo.exists() else []
             self.assertEqual(
                 arquivos_restantes,
                 [],
