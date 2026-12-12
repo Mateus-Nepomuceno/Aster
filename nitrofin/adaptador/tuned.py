@@ -102,7 +102,11 @@ def _executar_comando_seguro(args: list[str], timeout: float = 2.5) -> Resultado
         if "get-property" not in args:
             raise ValueError(f"Operação busctl não autorizada em modo leitura: {args!r}")
     elif executavel == "gdbus":
-        if "org.freedesktop.DBus.Properties.GetAll" not in args:
+        metodos_gdbus_leitura = (
+            "org.freedesktop.DBus.NameHasOwner",
+            "org.freedesktop.DBus.Properties.GetAll",
+        )
+        if not any(metodo in args for metodo in metodos_gdbus_leitura):
             raise ValueError(f"Operação gdbus não autorizada em modo leitura: {args!r}")
     else:
         raise ValueError(f"Executável não autorizado em modo leitura: {executavel!r}")
@@ -294,9 +298,31 @@ def _parse_gdbus_getall(stdout: str) -> DadosDBusPowerProfiles | None:
     return None
 
 
+def _gdbus_nome_ativo(runner: CommandRunner, bus_name: str) -> bool:
+    """Confirma via `NameHasOwner` que o serviço já está ativo, evitando auto-ativação D-Bus."""
+    res = runner(
+        [
+            "gdbus",
+            "call",
+            "--system",
+            "--dest",
+            "org.freedesktop.DBus",
+            "--object-path",
+            "/org/freedesktop/DBus",
+            "--method",
+            "org.freedesktop.DBus.NameHasOwner",
+            bus_name,
+        ],
+        2.0,
+    )
+    return res.returncode == 0 and "true" in res.stdout.lower()
+
+
 def ler_dbus_gdbus(runner: CommandRunner) -> DadosDBusPowerProfiles | None:
-    """Fallback D-Bus somente leitura usando `gdbus call --system ... GetAll`."""
+    """Fallback D-Bus somente leitura usando `NameHasOwner` + `Properties.GetAll` via `gdbus`."""
     for bus_name, obj_path, iface in DESTINOS_DBUS_PPD:
+        if not _gdbus_nome_ativo(runner, bus_name):
+            continue
         res = runner(
             [
                 "gdbus",

@@ -77,10 +77,16 @@ class TesteAdaptadorTuneD(unittest.TestCase):
             "{'Profile': <'balanced'>, 'Driver': <'tuned'>}, "
             "{'Profile': <'performance'>, 'Driver': <'tuned'>}]>},)"
         )
+        metodos_gdbus: list[str] = []
 
         def fake_runner(args: list[str], timeout: float) -> ResultadoComando:
             if args[0] == "gdbus":
-                return ResultadoComando(returncode=0, stdout=saida_gdbus)
+                if "org.freedesktop.DBus.NameHasOwner" in args:
+                    metodos_gdbus.append("NameHasOwner")
+                    return ResultadoComando(returncode=0, stdout="(true,)\n")
+                if "org.freedesktop.DBus.Properties.GetAll" in args:
+                    metodos_gdbus.append("GetAll")
+                    return ResultadoComando(returncode=0, stdout=saida_gdbus)
             return ResultadoComando(returncode=127)
 
         leitor = LeitorTuneD(command_runner=fake_runner, usar_gio=False)
@@ -89,6 +95,24 @@ class TesteAdaptadorTuneD(unittest.TestCase):
         self.assertEqual(estado.servico, "tuned-ppd")
         self.assertEqual(estado.perfil_ativo, "performance")
         self.assertEqual(estado.opcoes, ("power-saver", "balanced", "performance"))
+        self.assertEqual(metodos_gdbus, ["NameHasOwner", "GetAll"])
+
+    def test_fallback_gdbus_evita_auto_ativacao_quando_name_has_owner_falso(self) -> None:
+        chamadas_getall: list[list[str]] = []
+
+        def fake_runner(args: list[str], timeout: float) -> ResultadoComando:
+            if args[0] == "gdbus":
+                if "org.freedesktop.DBus.NameHasOwner" in args:
+                    return ResultadoComando(returncode=0, stdout="(false,)\n")
+                if "org.freedesktop.DBus.Properties.GetAll" in args:
+                    chamadas_getall.append(args)
+                    return ResultadoComando(returncode=0, stdout="({'ActiveProfile': <'balanced'>},)")
+            return ResultadoComando(returncode=127)
+
+        leitor = LeitorTuneD(command_runner=fake_runner, usar_gio=False)
+        estado = leitor.ler_estado()
+        self.assertFalse(estado.disponivel)
+        self.assertEqual(chamadas_getall, [])
 
     def test_fallback_cli_tuned_adm_somente_leitura(self) -> None:
         comandos_vistos: list[list[str]] = []

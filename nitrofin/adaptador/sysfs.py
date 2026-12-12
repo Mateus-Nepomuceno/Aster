@@ -31,7 +31,9 @@ SOFTWARE.
 from __future__ import annotations
 
 import errno
+import os
 import platform
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,9 +47,18 @@ from ..contrato import (
     ModoVentoinha,
 )
 
-# Faixa válida de temperatura em miligraus Celsius (0 < valor < 150000 m°C).
+# Limites seguros de leitura em sysfs (evita arquivos grandes ou loops virtuais).
+MAX_BYTES_LEITURA = 4096
+MAX_BYTES_ARQUIVO = MAX_BYTES_LEITURA * 16  # 64 KiB
+
+# Faixa plausível de temperatura (0 < t < 150 °C, alinhada a LeituraSensor.__post_init__).
 TEMP_MIN_MC = 0
 TEMP_MAX_MC = 150_000
+TEMP_MIN_C = 0.0
+TEMP_MAX_C = 150.0
+
+# Teto plausível de rotação (0 <= rpm <= 20000, alinhado a LeituraVentoinha.__post_init__).
+RPM_MAX_PLAUSIVEL = 20_000
 
 # Mapeamento dos canais do driver acer_wmi no AN515-58 (nunca sobrescrever rótulos).
 CANAIS_TEMPERATURA_ACER: tuple[tuple[int, str, str], ...] = (
@@ -93,10 +104,79 @@ class ResultadoSensores:
     fonte_fallback_cpu: str | None = None
 
 
-def ler_arquivo_sysfs(caminho: Path) -> ResultadoLeituraArquivo:
-    """Lê um arquivo de texto em sysfs em modo estritamente somente leitura."""
+def _dentro_da_base(caminho: Path, sys_root: Path) -> bool:
+    """Garante que o alvo resolvido (seguindo symlinks) permaneça contido em `sys_root`."""
     try:
-        conteudo = caminho.read_text(encoding="utf-8").strip()
+        raiz = os.path.realpath(sys_root)
+        alvo = os.path.realpath(caminho)
+        prefixo = raiz if raiz.endswith(os.sep) else raiz + os.sep
+        return alvo == raiz or alvo.startswith(prefixo)
+    except OSError:
+        return False
+
+
+def _arquivo_regular_na_base(caminho: Path, sys_root: Path) -> bool:
+    """Verifica existência de arquivo regular sem escapar de `sys_root`."""
+    try:
+        if not _dentro_da_base(caminho, sys_root):
+            return False
+        return caminho.is_file()
+    except OSError:
+        return False
+
+
+def _ler_bytes_limitados(caminho: Path, *, sys_root: Path | None = None) -> bytes | None:
+    """Lê bytes em modo somente leitura respeitando contenção em `sys_root` e teto de tamanho."""
+    if sys_root is not None and not _dentro_da_base(caminho, sys_root):
+        return None
+    try:
+        info = caminho.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        if info.st_size > MAX_BYTES_ARQUIVO:
+            return None
+        with caminho.open("rb") as fh:
+            dados = fh.read(MAX_BYTES_LEITURA + 1)
+    except OSError:
+        return None
+    if len(dados) > MAX_BYTES_LEITURA:
+        return None
+    return dados
+
+
+def ler_arquivo_sysfs(
+    caminho: Path,
+    *,
+    sys_root: Path | None = None,
+) -> ResultadoLeituraArquivo:
+    """Lê um arquivo de texto em sysfs em modo estritamente somente leitura e limitado."""
+    if sys_root is not None and not _dentro_da_base(caminho, sys_root):
+        return ResultadoLeituraArquivo(
+            existe=False,
+            erro_errno=errno.EPERM,
+            motivo_erro="Caminho fora de sys_root rejeitado",
+        )
+
+    try:
+        info = caminho.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return ResultadoLeituraArquivo(
+                existe=True,
+                motivo_erro="Entrada não é arquivo regular",
+            )
+        if info.st_size > MAX_BYTES_ARQUIVO:
+            return ResultadoLeituraArquivo(
+                existe=True,
+                motivo_erro="Arquivo excede o tamanho seguro de leitura",
+            )
+        with caminho.open("rb") as fh:
+            bruto = fh.read(MAX_BYTES_LEITURA + 1)
+        if len(bruto) > MAX_BYTES_LEITURA:
+            return ResultadoLeituraArquivo(
+                existe=True,
+                motivo_erro="Arquivo excede o tamanho seguro de leitura",
+            )
+        conteudo = bruto.decode("utf-8").strip()
         return ResultadoLeituraArquivo(existe=True, texto=conteudo)
     except FileNotFoundError:
         return ResultadoLeituraArquivo(
@@ -114,7 +194,11 @@ def ler_arquivo_sysfs(caminho: Path) -> ResultadoLeituraArquivo:
         return ResultadoLeituraArquivo(
             existe=exc.errno != errno.ENOENT,
             erro_errno=exc.errno,
-            motivo_erro=f"Erro de leitura no kernel (errno {exc.errno})" if exc.errno else "Erro de leitura",
+            motivo_erro=(
+                f"Erro de leitura no kernel (errno {exc.errno})"
+                if exc.errno
+                else "Erro de leitura"
+            ),
         )
     except UnicodeError:
         return ResultadoLeituraArquivo(
@@ -123,17 +207,21 @@ def ler_arquivo_sysfs(caminho: Path) -> ResultadoLeituraArquivo:
         )
 
 
-def ler_texto_opcional(caminho: Path) -> str | None:
-    """Retorna texto não vazio ou None quando ausente/ilegível."""
-    res = ler_arquivo_sysfs(caminho)
+def ler_texto_opcional(caminho: Path, *, sys_root: Path | None = None) -> str | None:
+    """Retorna texto não vazio ou None quando ausente/ilegível/rejeitado."""
+    res = ler_arquivo_sysfs(caminho, sys_root=sys_root)
     if res.texto:
         return res.texto
     return None
 
 
-def ler_inteiro_sysfs(caminho: Path) -> tuple[int | None, ResultadoLeituraArquivo]:
+def ler_inteiro_sysfs(
+    caminho: Path,
+    *,
+    sys_root: Path | None = None,
+) -> tuple[int | None, ResultadoLeituraArquivo]:
     """Lê um inteiro de sysfs preservando o diagnóstico do arquivo."""
-    res = ler_arquivo_sysfs(caminho)
+    res = ler_arquivo_sysfs(caminho, sys_root=sys_root)
     if res.texto is None:
         return None, res
     if res.texto == "":
@@ -156,7 +244,9 @@ def localizar_hwmon(sys_root: Path, nome: str) -> Path | None:
     except OSError:
         return None
     for candidato in candidatos:
-        if ler_texto_opcional(candidato / "name") == nome:
+        if not _dentro_da_base(candidato, sys_root):
+            continue
+        if ler_texto_opcional(candidato / "name", sys_root=sys_root) == nome:
             return candidato
     return None
 
@@ -169,24 +259,23 @@ def localizar_platform_profile(sys_root: Path, nome: str = "acer-wmi") -> Path |
     except OSError:
         return None
     for candidato in candidatos:
-        if ler_texto_opcional(candidato / "name") == nome:
+        if not _dentro_da_base(candidato, sys_root):
+            continue
+        if ler_texto_opcional(candidato / "name", sys_root=sys_root) == nome:
             return candidato
     return None
 
 
 def detectar_secure_boot(sys_root: Path) -> bool | None:
-    """Lê a variável EFI SecureBoot-* sem chamar utilitários externos."""
+    """Lê a variável EFI SecureBoot-* com contenção em `sys_root` e limite de bytes."""
     pasta_efi = sys_root / "firmware" / "efi" / "efivars"
     try:
         arquivos = sorted(pasta_efi.glob("SecureBoot-*"))
     except OSError:
         return None
     for arquivo in arquivos:
-        try:
-            dados = arquivo.read_bytes()
-        except OSError:
-            continue
-        if len(dados) >= 5:
+        dados = _ler_bytes_limitados(arquivo, sys_root=sys_root)
+        if dados is not None and len(dados) >= 5:
             ultimo = dados[-1]
             if ultimo == 1:
                 return True
@@ -197,13 +286,15 @@ def detectar_secure_boot(sys_root: Path) -> bool | None:
 
 def detectar_driver_acer(sys_root: Path) -> bool:
     """Verifica presença do driver nativo `acer_wmi` sem carregar módulos."""
-    try:
-        if (sys_root / "module" / "acer_wmi").exists():
-            return True
-        if (sys_root / "devices" / "platform" / "acer-wmi").exists():
-            return True
-    except OSError:
-        pass
+    for caminho in (
+        sys_root / "module" / "acer_wmi",
+        sys_root / "devices" / "platform" / "acer-wmi",
+    ):
+        try:
+            if _dentro_da_base(caminho, sys_root) and caminho.exists():
+                return True
+        except OSError:
+            continue
     return (
         localizar_hwmon(sys_root, "acer") is not None
         or localizar_platform_profile(sys_root, "acer-wmi") is not None
@@ -218,9 +309,9 @@ def ler_identificacao_equipamento(
     """Lê apenas campos DMI não sensíveis (nunca lê seriais, UUIDs ou identificadores pessoais)."""
     dmi = sys_root / "class" / "dmi" / "id"
     return IdentificacaoEquipamento(
-        fabricante=ler_texto_opcional(dmi / "sys_vendor"),
-        modelo=ler_texto_opcional(dmi / "product_name"),
-        bios=ler_texto_opcional(dmi / "bios_version"),
+        fabricante=ler_texto_opcional(dmi / "sys_vendor", sys_root=sys_root),
+        modelo=ler_texto_opcional(dmi / "product_name", sys_root=sys_root),
+        bios=ler_texto_opcional(dmi / "bios_version", sys_root=sys_root),
         kernel=kernel if kernel is not None else platform.release(),
         driver_acer_presente=detectar_driver_acer(sys_root),
         secure_boot_ativo=detectar_secure_boot(sys_root),
@@ -237,11 +328,13 @@ def ler_estado_dgpu(sys_root: Path) -> str | None:
 
     candidato_secundario: str | None = None
     for disp in dispositivos:
-        classe = ler_texto_opcional(disp / "class")
+        if not _dentro_da_base(disp, sys_root):
+            continue
+        classe = ler_texto_opcional(disp / "class", sys_root=sys_root)
         if not classe or not (classe.startswith("0x0300") or classe.startswith("0x0302")):
             continue
-        vendor = (ler_texto_opcional(disp / "vendor") or "").lower()
-        status = ler_texto_opcional(disp / "power" / "runtime_status")
+        vendor = (ler_texto_opcional(disp / "vendor", sys_root=sys_root) or "").lower()
+        status = ler_texto_opcional(disp / "power" / "runtime_status", sys_root=sys_root)
         if not status:
             continue
 
@@ -254,10 +347,15 @@ def ler_estado_dgpu(sys_root: Path) -> str | None:
     return candidato_secundario
 
 
-def _validar_temperatura_mc(valor_mc: int | None, res: ResultadoLeituraArquivo) -> tuple[float | None, str | None]:
-    """Converte miligraus Celsius para °C ou retorna motivo claro de indisponibilidade."""
+def _validar_temperatura_mc(
+    valor_mc: int | None,
+    res: ResultadoLeituraArquivo,
+) -> tuple[float | None, str | None]:
+    """Converte miligraus Celsius para °C garantindo `0.0 < temp_c < 150.0` após arredondamento."""
     if valor_mc is None:
         if not res.existe:
+            if res.erro_errno == errno.EPERM and res.motivo_erro:
+                return None, res.motivo_erro
             return None, "Canal de temperatura ausente"
         if res.erro_errno == errno.EACCES:
             return None, "Sem permissão para ler o sensor"
@@ -268,7 +366,13 @@ def _validar_temperatura_mc(valor_mc: int | None, res: ResultadoLeituraArquivo) 
     if valor_mc >= TEMP_MAX_MC:
         return None, "Temperatura acima da faixa válida descartada"
 
-    return round(valor_mc / 1000.0, 2), None
+    temp_c = round(valor_mc / 1000.0, 2)
+    if temp_c <= TEMP_MIN_C:
+        return None, "Temperatura 0 °C ou negativa ignorada"
+    if temp_c >= TEMP_MAX_C:
+        return None, "Temperatura acima da faixa válida descartada"
+
+    return temp_c, None
 
 
 def _ler_fallback_cpu_package(sys_root: Path) -> tuple[float | None, str | None]:
@@ -288,17 +392,17 @@ def _ler_fallback_cpu_package(sys_root: Path) -> tuple[float | None, str | None]
             rotulos = []
 
         for arq_rotulo in rotulos:
-            rotulo_texto = (ler_texto_opcional(arq_rotulo) or "").lower()
+            rotulo_texto = (ler_texto_opcional(arq_rotulo, sys_root=sys_root) or "").lower()
             if any(rotulo_texto.startswith(pref) for pref in prefixos_rotulo):
                 arq_input = arq_rotulo.with_name(arq_rotulo.name.replace("_label", "_input"))
-                val, res = ler_inteiro_sysfs(arq_input)
+                val, res = ler_inteiro_sysfs(arq_input, sys_root=sys_root)
                 temp_c, _ = _validar_temperatura_mc(val, res)
                 if temp_c is not None:
                     return temp_c, nome_hwmon
 
         # Se `k10temp`/`zenpower` não expuserem *_label, aceita temp1_input válido.
         if nome_hwmon in ("k10temp", "zenpower"):
-            val, res = ler_inteiro_sysfs(pasta / "temp1_input")
+            val, res = ler_inteiro_sysfs(pasta / "temp1_input", sys_root=sys_root)
             temp_c, _ = _validar_temperatura_mc(val, res)
             if temp_c is not None:
                 return temp_c, nome_hwmon
@@ -358,7 +462,7 @@ def ler_sensores_temperatura(
             )
             continue
 
-        val_mc, res = ler_inteiro_sysfs(pasta_acer / f"temp{indice}_input")
+        val_mc, res = ler_inteiro_sysfs(pasta_acer / f"temp{indice}_input", sys_root=sys_root)
         temp_c, motivo = _validar_temperatura_mc(val_mc, res)
 
         if temp_c is not None:
@@ -406,9 +510,16 @@ def ler_sensores_temperatura(
     )
 
 
-def _ler_modo_firmware_pwm(pasta_acer: Path, indice: int) -> ModoVentoinha | None:
+def _ler_modo_firmware_pwm(
+    pasta_acer: Path,
+    indice: int,
+    *,
+    sys_root: Path,
+) -> ModoVentoinha | None:
     """Lê `pwmN_enable` apenas em modo informativo (`0->max`, `1->custom`, `2`/ENXIO/ausente->`auto`)."""
-    res = ler_arquivo_sysfs(pasta_acer / f"pwm{indice}_enable")
+    res = ler_arquivo_sysfs(pasta_acer / f"pwm{indice}_enable", sys_root=sys_root)
+    if res.erro_errno == errno.EPERM:
+        return None
     if not res.existe or res.erro_errno == errno.ENXIO:
         return "auto"
     if res.texto is None:
@@ -423,7 +534,7 @@ def _ler_modo_firmware_pwm(pasta_acer: Path, indice: int) -> ModoVentoinha | Non
 
 
 def ler_ventoinhas(sys_root: Path) -> tuple[LeituraVentoinha, ...]:
-    """Lê rotação (preservando 0 RPM válido) e modo informativo do firmware via `pwmN_enable`."""
+    """Lê rotação (0 <= rpm <= 20000, preservando 0 RPM válido) e modo informativo `pwmN_enable`."""
     pasta_acer = localizar_hwmon(sys_root, "acer")
     if pasta_acer is None:
         return tuple(
@@ -440,14 +551,15 @@ def ler_ventoinhas(sys_root: Path) -> tuple[LeituraVentoinha, ...]:
 
     leituras: list[LeituraVentoinha] = []
     for indice, chave, rotulo in CANAIS_VENTOINHA_ACER:
-        modo = _ler_modo_firmware_pwm(pasta_acer, indice)
-        rpm, res = ler_inteiro_sysfs(pasta_acer / f"fan{indice}_input")
+        modo = _ler_modo_firmware_pwm(pasta_acer, indice, sys_root=sys_root)
+        rpm, res = ler_inteiro_sysfs(pasta_acer / f"fan{indice}_input", sys_root=sys_root)
         if rpm is None:
-            motivo = (
-                "Canal de ventoinha ausente"
-                if not res.existe
-                else (res.motivo_erro or "Leitura de RPM inválida")
-            )
+            if not res.existe and res.erro_errno == errno.EPERM and res.motivo_erro:
+                motivo = res.motivo_erro
+            elif not res.existe:
+                motivo = "Canal de ventoinha ausente"
+            else:
+                motivo = res.motivo_erro or "Leitura de RPM inválida"
             leituras.append(
                 LeituraVentoinha(
                     chave=chave,
@@ -469,6 +581,19 @@ def ler_ventoinhas(sys_root: Path) -> tuple[LeituraVentoinha, ...]:
                     modo_firmware=modo,
                     disponivel=False,
                     motivo_indisponivel="RPM negativo descartado",
+                )
+            )
+            continue
+
+        if rpm > RPM_MAX_PLAUSIVEL:
+            leituras.append(
+                LeituraVentoinha(
+                    chave=chave,
+                    rotulo=rotulo,
+                    rpm=None,
+                    modo_firmware=modo,
+                    disponivel=False,
+                    motivo_indisponivel="RPM acima da faixa plausível descartado",
                 )
             )
             continue
@@ -499,8 +624,8 @@ def ler_perfil_termico(sys_root: Path) -> EstadoPerfilTermico:
         arq_perfil = sys_root / "firmware" / "acpi" / "platform_profile"
         arq_opcoes = sys_root / "firmware" / "acpi" / "platform_profile_choices"
 
-    res_perfil = ler_arquivo_sysfs(arq_perfil)
-    opcoes_texto = ler_texto_opcional(arq_opcoes) or ""
+    res_perfil = ler_arquivo_sysfs(arq_perfil, sys_root=sys_root)
+    opcoes_texto = ler_texto_opcional(arq_opcoes, sys_root=sys_root) or ""
     opcoes = tuple(dict.fromkeys(opcoes_texto.split()))
 
     if res_perfil.texto:
@@ -511,7 +636,7 @@ def ler_perfil_termico(sys_root: Path) -> EstadoPerfilTermico:
             disponivel=True,
         )
 
-    if pasta_acer is None and not res_perfil.existe:
+    if pasta_acer is None and not res_perfil.existe and res_perfil.erro_errno != errno.EPERM:
         return EstadoPerfilTermico(
             fonte=None,
             ativo=None,
@@ -539,11 +664,8 @@ def _caminhos_plataforma_acer(sys_root: Path) -> tuple[Path, Path]:
 def _detectar_battery_limiter_plataforma(sys_root: Path) -> bool:
     for base in _caminhos_plataforma_acer(sys_root):
         for tipo in ("nitro_sense", "predator_sense"):
-            try:
-                if (base / tipo / "battery_limiter").is_file():
-                    return True
-            except OSError:
-                continue
+            if _arquivo_regular_na_base(base / tipo / "battery_limiter", sys_root):
+                return True
     return False
 
 
@@ -559,17 +681,19 @@ def ler_bateria(sys_root: Path) -> EstadoBateria:
     energia_ac: bool | None = None
 
     for fonte in fontes:
-        escopo = ler_texto_opcional(fonte / "scope")
+        if not _dentro_da_base(fonte, sys_root):
+            continue
+        escopo = ler_texto_opcional(fonte / "scope", sys_root=sys_root)
         if escopo == "Device":
             continue
 
-        tipo = ler_texto_opcional(fonte / "type")
+        tipo = ler_texto_opcional(fonte / "type", sys_root=sys_root)
         if tipo == "Mains":
-            online, _ = ler_inteiro_sysfs(fonte / "online")
+            online, _ = ler_inteiro_sysfs(fonte / "online", sys_root=sys_root)
             if online is not None:
                 energia_ac = bool(online) if energia_ac is None else (energia_ac or bool(online))
         elif tipo == "Battery" and pasta_bateria is None:
-            presente_raw, _ = ler_inteiro_sysfs(fonte / "present")
+            presente_raw, _ = ler_inteiro_sysfs(fonte / "present", sys_root=sys_root)
             if presente_raw is not None and presente_raw == 0:
                 continue
             pasta_bateria = fonte
@@ -583,10 +707,10 @@ def ler_bateria(sys_root: Path) -> EstadoBateria:
             limite_carga_suportado=limite_plataforma,
         )
 
-    carga_raw, _ = ler_inteiro_sysfs(pasta_bateria / "capacity")
+    carga_raw, _ = ler_inteiro_sysfs(pasta_bateria / "capacity", sys_root=sys_root)
     carga_pct = carga_raw if carga_raw is not None and 0 <= carga_raw <= 100 else None
 
-    status_raw = ler_texto_opcional(pasta_bateria / "status")
+    status_raw = ler_texto_opcional(pasta_bateria / "status", sys_root=sys_root)
     status_pt = STATUS_BATERIA_PT.get(status_raw, status_raw) if status_raw else None
 
     # Saúde da bateria: prefere energy_full/design, fallback para charge_full/design.
@@ -595,27 +719,30 @@ def ler_bateria(sys_root: Path) -> EstadoBateria:
         ("energy_full", "energy_full_design"),
         ("charge_full", "charge_full_design"),
     ):
-        atual, _ = ler_inteiro_sysfs(pasta_bateria / arq_atual)
-        design, _ = ler_inteiro_sysfs(pasta_bateria / arq_design)
+        atual, _ = ler_inteiro_sysfs(pasta_bateria / arq_atual, sys_root=sys_root)
+        design, _ = ler_inteiro_sysfs(pasta_bateria / arq_design, sys_root=sys_root)
         if atual is not None and design is not None and atual > 0 and design > 0:
             saude_pct = round((atual / design) * 100.0, 1)
             break
 
     # Potência instantânea em Watts: prefere power_now (µW), fallback current_now (µA) * voltage_now (µV).
     potencia_w: float | None = None
-    power_now, _ = ler_inteiro_sysfs(pasta_bateria / "power_now")
+    power_now, _ = ler_inteiro_sysfs(pasta_bateria / "power_now", sys_root=sys_root)
     if power_now is not None:
         potencia_w = round(abs(power_now) / 1_000_000.0, 2)
     else:
-        current_now, _ = ler_inteiro_sysfs(pasta_bateria / "current_now")
-        voltage_now, _ = ler_inteiro_sysfs(pasta_bateria / "voltage_now")
+        current_now, _ = ler_inteiro_sysfs(pasta_bateria / "current_now", sys_root=sys_root)
+        voltage_now, _ = ler_inteiro_sysfs(pasta_bateria / "voltage_now", sys_root=sys_root)
         if current_now is not None and voltage_now is not None:
             potencia_w = round((abs(current_now) * abs(voltage_now)) / 1_000_000_000_000.0, 2)
 
     # Limite de carga (apenas leitura/detecção informativa).
     arq_limite = pasta_bateria / "charge_control_end_threshold"
-    limite_val, limite_res = ler_inteiro_sysfs(arq_limite)
-    limite_suportado = limite_res.existe or limite_plataforma
+    limite_val, limite_res = ler_inteiro_sysfs(arq_limite, sys_root=sys_root)
+    limite_suportado = (
+        (limite_res.existe and limite_res.erro_errno != errno.EPERM)
+        or limite_plataforma
+    )
     limite_pct = (
         limite_val
         if limite_val is not None and 0 <= limite_val <= 100
@@ -643,19 +770,21 @@ def ler_recursos_opcionais(
     rgb_detectado = False
     rgb_driver: str | None = None
     base_acer, base_linuwu = _caminhos_plataforma_acer(sys_root)
+    modulo_linuwu = sys_root / "module" / "linuwu_sense"
 
     for base, nome_driver in ((base_linuwu, "linuwu_sense"), (base_acer, "acer-wmi")):
         for arq in ("per_zone_mode", "four_zone_mode"):
-            try:
-                if (base / "four_zoned_kb" / arq).is_file():
-                    rgb_detectado = True
-                    if nome_driver == "acer-wmi" and (sys_root / "module" / "linuwu_sense").exists():
-                        rgb_driver = "linuwu_sense"
-                    else:
-                        rgb_driver = nome_driver
-                    break
-            except OSError:
-                continue
+            if _arquivo_regular_na_base(base / "four_zoned_kb" / arq, sys_root):
+                rgb_detectado = True
+                if (
+                    nome_driver == "acer-wmi"
+                    and _dentro_da_base(modulo_linuwu, sys_root)
+                    and modulo_linuwu.exists()
+                ):
+                    rgb_driver = "linuwu_sense"
+                else:
+                    rgb_driver = nome_driver
+                break
         if rgb_detectado:
             break
 
