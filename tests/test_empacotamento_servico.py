@@ -65,12 +65,14 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.assertIn(f"ExecStart={bin_daemon} --socket /run/nitrofin/nitrofind.sock", texto_unit)
         self.assertIn(f"ExecStopPost=-{bin_daemon} --restore-auto", texto_unit)
         for diretiva in (
+            "Group=wheel",
             "ProtectSystem=strict",
             "ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin",
             "ProtectHome=yes",
             "PrivateTmp=yes",
             "ProtectKernelModules=yes",
             "NoNewPrivileges=yes",
+            "CapabilityBoundingSet=",
             "RestrictAddressFamilies=AF_UNIX",
         ):
             self.assertIn(diretiva, texto_unit)
