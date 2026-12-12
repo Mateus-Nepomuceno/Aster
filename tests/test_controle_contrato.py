@@ -96,6 +96,40 @@ class TesteContratoControleVentoinhas(unittest.TestCase):
         with self.assertRaises(ComandoInvalidoControle):
             carga.definir_curva("inexistente")
 
+    def test_correcoes_auditoria_ciclo_2_contrato_e_ficticio(self):
+        # C2-ACH-04: NaN/inf falham de forma segura em 100%
+        self.assertEqual(calcular_piso_seguranca(float("nan")), 100)
+        self.assertEqual(calcular_piso_seguranca(float("inf")), 100)
+        with self.assertRaises(ValueError):
+            calcular_piso_seguranca(True)  # type: ignore[arg-type]
+
+        # C2-ACH-02: validar_curva rejeita bool
+        with self.assertRaises(ValueError):
+            validar_curva([(40, False), (80, True)])  # type: ignore[list-item]
+
+        # C2-ACH-03: coerência de EstadoControleVentoinhas
+        with self.assertRaises(ValueError):
+            EstadoControleVentoinhas(servico_ativo=False, modo="manual")
+        with self.assertRaises(ValueError):
+            EstadoControleVentoinhas(
+                servico_ativo=True,
+                modo="max",
+                emergencia_termica=True,
+                aplicado_cpu_pct=0,
+            )
+        with self.assertRaises(ValueError):
+            EstadoControleVentoinhas(falhas_sensor_consecutivas=True)  # type: ignore[arg-type]
+
+        # C2-ACH-01: emergência térmica não é apagada por manual ou curva
+        emerg = ClienteControleFicticio("emergencia_termica")
+        st_m = emerg.definir_manual(10, 10)
+        self.assertTrue(st_m.emergencia_termica)
+        self.assertEqual(st_m.modo, "max")
+        self.assertEqual(st_m.aplicado_cpu_pct, 100)
+        st_c = emerg.definir_curva("silencioso")
+        self.assertTrue(st_c.emergencia_termica)
+        self.assertEqual(st_c.aplicado_gpu_pct, 100)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,7 +72,7 @@ Seguindo os princípios comprovados do [Nitro Control](https://github.com/thomas
   - `set_fan_auto` → devolve ao firmware (`pwmN_enable = 2`)
   - `set_fan_max` → máxima rotação (`pwmN_enable = 0`)
   - `set_fan_manual` (`args: {cpu: int, gpu: int}`) → `pwmN_enable = 1` + PWM respeitando `PISO_SEGURANCA`
-  - `set_fan_curve` (`args: {preset: str}` ou `{curvas: {cpu: [...], gpu: [...]}}`) → malha fechada validada + `PISO_SEGURANCA`
+  - `set_fan_curve` (`args: {preset: str}`, com presets validados `silencioso`, `equilibrado` ou `desempenho`, alinhado a `ProtocoloClienteControle.definir_curva(preset)`) → malha fechada validada + `PISO_SEGURANCA`
   - `restore_auto` → atalho de emergência que limpa emergência/manual/curva e força `pwmN_enable = 2`
 
 ---

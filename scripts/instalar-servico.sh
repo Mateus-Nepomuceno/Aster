@@ -25,7 +25,7 @@ SYSTEMD_DIR="/etc/systemd/system"
 
 usage() {
     cat <<'EOF'
-Nitrofin — empacotamento reversível do serviço nitrofind (fora de /usr e /usr/local)
+Nitrofin — empacotamento reversível do serviço nitrofind (fora da árvore imutável do sistema)
 
 Opções:
   --prefix DIR       Diretório de destino do serviço (padrão: /opt/nitrofin)
@@ -101,8 +101,12 @@ case "$RESOLVED_PREFIX" in
         ;;
 esac
 
+if [ "$RESOLVED_SYSTEMD" != "/etc/systemd/system" ]; then
+    NO_SYSTEMD=1
+fi
+
 if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
-    echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --no-systemd com prefixo descartável para testar)." >&2
+    echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --systemd-dir descartável para testar)." >&2
     exit 1
 fi
 
