@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Nitrofin — instalador reversível em espaço de usuário (Ciclo 1: somente leitura)
+#
+# Uso:
+#   ./scripts/instalar-usuario.sh [--prefix DIR]
+#   ./scripts/instalar-usuario.sh --update [--prefix DIR]
+#   ./scripts/instalar-usuario.sh --uninstall [--prefix DIR]
+#   ./scripts/instalar-usuario.sh --dry-run [--prefix DIR]
+#
+# Regras de segurança (Bluefin LTS 10):
+# - Não exige root e recusa execução como root (UID 0).
+# - Nunca grava em /usr, /usr/local, /etc ou /lib.
+# - Não instala nem ativa serviços systemd, não carrega módulos do kernel e não escreve em /sys.
+
+set -euo pipefail
+
+APP_ID="io.github.mateusnepomuceno.Nitrofin"
+ACTION="install"
+DRY_RUN=0
+PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}"
+# Padrão segue hierarquia ~/.local (bin/, lib/nitrofin/, share/...)
+PREFIX="${HOME}/.local"
+
+usage() {
+    cat <<'EOF'
+Nitrofin — empacotamento reversível em espaço de usuário
+
+Opções:
+  --prefix DIR   Diretório de destino (padrão: ~/.local)
+  --update       Atualiza uma instalação existente mantendo a remoção limpa
+  --uninstall    Remove completamente os arquivos instalados pelo manifesto
+  --dry-run      Mostra as operações sem alterar nenhum arquivo
+  -h, --help     Exibe esta ajuda
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prefix)
+            [ $# -ge 2 ] || { echo "Erro: --prefix exige um caminho." >&2; exit 2; }
+            PREFIX="$2"
+            shift
+            ;;
+        --prefix=*)
+            PREFIX="${1#*=}"
+            ;;
+        --update)
+            ACTION="update"
+            ;;
+        --uninstall)
+            ACTION="uninstall"
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Opção desconhecida: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Erro: este instalador opera apenas em modo usuário (sem root)." >&2
+    exit 1
+fi
+
+# Normaliza caminho para impedir gravação na árvore do sistema
+RESOLVED_PREFIX=$(python3 -B -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$PREFIX")
+case "$RESOLVED_PREFIX" in
+    /|/usr|/usr/*|/etc|/etc/*|/lib|/lib/*|/lib64|/lib64/*|/boot|/boot/*|/sys|/sys/*)
+        echo "Erro: prefixo proibido nesta imagem imutável: $RESOLVED_PREFIX" >&2
+        exit 1
+        ;;
+esac
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
+
+LIBDIR="$RESOLVED_PREFIX/lib/nitrofin"
+BINDIR="$RESOLVED_PREFIX/bin"
+APPDIR="$RESOLVED_PREFIX/share/applications"
+ICONDIR="$RESOLVED_PREFIX/share/icons/hicolor/scalable/apps"
+STATEDIR="$RESOLVED_PREFIX/share/nitrofin"
+MANIFEST="$STATEDIR/manifest.txt"
+
+DESKTOP_FILE="$APPDIR/$APP_ID.desktop"
+ICON_FILE="$ICONDIR/$APP_ID.svg"
+BIN_UI="$BINDIR/nitrofin"
+BIN_DIAG="$BINDIR/nitrofin-diag"
+
+if [ "$ACTION" = "uninstall" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] Removeria: $BIN_UI $BIN_DIAG $DESKTOP_FILE $ICON_FILE $LIBDIR $STATEDIR"
+        exit 0
+    fi
+    rm -f "$BIN_UI" "$BIN_DIAG" "$DESKTOP_FILE" "$ICON_FILE" "$MANIFEST"
+    rm -rf "$LIBDIR"
+    rmdir "$STATEDIR" 2>/dev/null || true
+    rmdir "$APPDIR" 2>/dev/null || true
+    rmdir "$ICONDIR" 2>/dev/null || true
+    rmdir "$BINDIR" 2>/dev/null || true
+    if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$APPDIR" ]; then
+        update-desktop-database -q "$APPDIR" 2>/dev/null || true
+    fi
+    echo "Nitrofin removido de $RESOLVED_PREFIX."
+    exit 0
+fi
+
+if [ ! -d "$REPO_ROOT/nitrofin" ] || [ ! -d "$REPO_ROOT/diagnostico" ]; then
+    echo "Erro: estrutura do repositório Nitrofin incompleta em $REPO_ROOT" >&2
+    exit 1
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[dry-run] Ação: $ACTION"
+    echo "[dry-run] Prefixo: $RESOLVED_PREFIX"
+    echo "[dry-run] Biblioteca: $LIBDIR"
+    echo "[dry-run] Executáveis: $BIN_UI, $BIN_DIAG"
+    echo "[dry-run] Atalho: $DESKTOP_FILE"
+    echo "[dry-run] Ícone: $ICON_FILE"
+    exit 0
+fi
+
+mkdir -p "$LIBDIR" "$BINDIR" "$APPDIR" "$ICONDIR" "$STATEDIR"
+
+# Atualiza código-fonte sem deixar lixo de versões anteriores
+rm -rf "$LIBDIR/nitrofin" "$LIBDIR/diagnostico"
+cp -r "$REPO_ROOT/nitrofin" "$LIBDIR/nitrofin"
+cp -r "$REPO_ROOT/diagnostico" "$LIBDIR/diagnostico"
+find "$LIBDIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+
+cat > "$BIN_DIAG" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
+exec python3 -B "$LIBDIR/diagnostico/nitrofin.py" "\$@"
+EOF
+chmod 0755 "$BIN_DIAG"
+
+cat > "$BIN_UI" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
+if python3 -B -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('nitrofin.ui') else 1)"; then
+    exec python3 -B -m nitrofin.ui "\$@"
+else
+    exec python3 -B "$LIBDIR/diagnostico/nitrofin.py" "\$@"
+fi
+EOF
+chmod 0755 "$BIN_UI"
+
+sed "s#@BINDIR@#$BINDIR#g" \
+    "$REPO_ROOT/packaging/$APP_ID.desktop.in" > "$DESKTOP_FILE"
+chmod 0644 "$DESKTOP_FILE"
+
+cp "$REPO_ROOT/packaging/$APP_ID.svg" "$ICON_FILE"
+chmod 0644 "$ICON_FILE"
+
+cat > "$MANIFEST" <<EOF
+$BIN_UI
+$BIN_DIAG
+$DESKTOP_FILE
+$ICON_FILE
+$LIBDIR
+EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$APPDIR" 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t "$RESOLVED_PREFIX/share/icons/hicolor" 2>/dev/null || true
+fi
+
+echo "Nitrofin ($ACTION) concluído em $RESOLVED_PREFIX (modo usuário, sem serviço)."
