@@ -5,6 +5,7 @@ ConditionPathExists=/sys/devices/platform/acer-wmi
 
 [Service]
 Type=simple
+Group=wheel
 ExecStart=@BINDIR@/nitrofind --socket /run/nitrofin/nitrofind.sock
 ExecStopPost=-@BINDIR@/nitrofind --restore-auto
 Restart=on-failure
