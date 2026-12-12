@@ -1,4 +1,4 @@
-"""Janela principal do Nitrofin em GTK 4 e libadwaita (modo somente leitura)."""
+"""Janela principal do Nitrofin em GTK 4 e libadwaita (monitoramento e controle seguro)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,24 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from nitrofin import __version__
 from nitrofin.contrato import ProvedorLeitura
+from nitrofin.controle_contrato import (
+    CURVAS_PADRAO,
+    ROTULOS_MODO_CONTROLE,
+    ROTULOS_PRESET_CURVA,
+    ProtocoloClienteControle,
+)
 from nitrofin.ui.modelo import (
     EstadoPainel,
     ItemSensorUI,
     ItemVentoinhaUI,
     construir_estado_painel,
     marcar_erro_coleta,
+)
+from nitrofin.ui.modelo_controle import (
+    EstadoControleUI,
+    construir_estado_controle,
+    construir_estado_controle_sem_servico,
+    marcar_erro_controle,
 )
 
 
@@ -53,25 +65,52 @@ def _criar_linha_informativa(titulo: str, subtitulo: str = "") -> Adw.ActionRow:
 
 
 class JanelaNitrofin(Adw.ApplicationWindow):
-    """Painel de monitoramento térmico e de energia em português brasileiro."""
+    """Painel de monitoramento térmico e controle seguro de ventoinhas em pt-BR."""
 
     def __init__(
         self,
         application: Adw.Application,
         provedor: ProvedorLeitura,
         intervalo_segundos: int = 2,
+        cliente_controle: ProtocoloClienteControle | None = None,
     ) -> None:
         super().__init__(application=application)
         self.provedor = provedor
+        self.cliente_controle = cliente_controle
         self.intervalo_segundos = max(0, int(intervalo_segundos))
         self.estado_atual: EstadoPainel | None = None
+        self.estado_controle_atual: EstadoControleUI = construir_estado_controle_sem_servico()
+        self._sincronizando_controles = False
+        self._painel_modo_visivel: str = "auto"
         self._timer_id: int | None = None
         self._linhas_sensores: list[Adw.ActionRow] = []
         self._linhas_ventoinhas: list[Adw.ActionRow] = []
         self._linhas_avisos: list[Adw.ActionRow] = []
 
+        # Widgets opcionais criados apenas quando há cliente de controle injetado
+        self.badge_origem_controle: Gtk.Label | None = None
+        self.badge_status_controle: Gtk.Label | None = None
+        self.botao_restaurar_auto: Gtk.Button | None = None
+        self.caixa_emergencia: Gtk.Box | None = None
+        self.rotulo_emergencia: Gtk.Label | None = None
+        self.caixa_piso: Gtk.Box | None = None
+        self.rotulo_piso: Gtk.Label | None = None
+        self.caixa_erro_controle: Gtk.Box | None = None
+        self.rotulo_erro_controle: Gtk.Label | None = None
+        self.botoes_modo: dict[str, Gtk.ToggleButton] = {}
+        self.painel_manual: Gtk.Box | None = None
+        self.slider_cpu: Gtk.Scale | None = None
+        self.slider_gpu: Gtk.Scale | None = None
+        self.label_cpu_pct: Gtk.Label | None = None
+        self.label_gpu_pct: Gtk.Label | None = None
+        self.botao_aplicar_manual: Gtk.Button | None = None
+        self.painel_curva: Gtk.Box | None = None
+        self.botoes_curva: dict[str, Gtk.ToggleButton] = {}
+        self.linha_evento_controle: Adw.ActionRow | None = None
+        self.linha_controle_inativo: Adw.ActionRow | None = None
+
         self.set_title("Nitrofin")
-        self.set_default_size(680, 760)
+        self.set_default_size(680, 780)
         self.set_size_request(340, 420)
 
         acao_atualizar = Gio.SimpleAction.new("atualizar", None)
@@ -138,7 +177,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         conteudo.set_margin_start(16)
         conteudo.set_margin_end(16)
 
-        # Faixa de badges de estado (origem, modo somente leitura e horário)
+        # Faixa de badges de estado (origem, modo e horário)
         if hasattr(Adw, "WrapBox"):
             faixa_badges = Adw.WrapBox()
             faixa_badges.set_child_spacing(8)
@@ -182,6 +221,18 @@ class JanelaNitrofin(Adw.ApplicationWindow):
             description="Rotações em RPM e modo gerenciado pelo firmware",
         )
         conteudo.append(self.grupo_ventoinhas)
+
+        # Grupo: Controle de ventoinhas (Ciclo 2 — via ProtocoloClienteControle)
+        self.grupo_controle = Adw.PreferencesGroup(
+            title="Controle de ventoinhas",
+            description=(
+                "Ajustes enviados exclusivamente pelo serviço nitrofind com piso térmico de segurança"
+                if self.cliente_controle is not None
+                else "Serviço nitrofind inativo — painel operando somente em modo de monitoramento"
+            ),
+        )
+        self._construir_secao_controle()
+        conteudo.append(self.grupo_controle)
 
         # Grupo: Perfis (Acer separado de Energia do sistema)
         self.grupo_perfis = Adw.PreferencesGroup(
@@ -237,7 +288,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         # Grupo: Recursos opcionais (informativo, sem controles de escrita)
         self.grupo_opcionais = Adw.PreferencesGroup(
             title="Recursos opcionais",
-            description="Apenas informativo no Ciclo 1 — nenhum controle físico de escrita está ativo",
+            description="Apenas informativo — nenhum controle físico de RGB ou limite de carga está ativo",
         )
         self.linha_rgb = _criar_linha_informativa("Teclado RGB de 4 zonas")
         self.grupo_opcionais.add(self.linha_rgb)
@@ -265,6 +316,205 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         scrolled.set_child(clamp)
         toolbar_view.set_content(scrolled)
         self.set_content(toolbar_view)
+
+    def _construir_secao_controle(self) -> None:
+        if self.cliente_controle is None:
+            self.linha_controle_inativo = _criar_linha_informativa(
+                "Serviço nitrofind inativo",
+                "Operando sem privilégios em modo somente leitura. "
+                "Nenhuma alteração de ventoinhas está habilitada.",
+            )
+            self.grupo_controle.add(self.linha_controle_inativo)
+            return
+
+        painel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        painel.add_css_class("nitrofin-control-panel")
+
+        # Cabeçalho do controle: badges de origem/status + botão Restaurar automático
+        topo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        topo.set_valign(Gtk.Align.CENTER)
+
+        badges_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        badges_box.set_hexpand(True)
+        self.badge_origem_controle = _criar_badge("Controle", ("nitrofin-pill-muted",))
+        self.badge_status_controle = _criar_badge("Verificando serviço…", ("nitrofin-pill-muted",))
+        badges_box.append(self.badge_origem_controle)
+        badges_box.append(self.badge_status_controle)
+        topo.append(badges_box)
+
+        self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
+        self.botao_restaurar_auto.set_tooltip_text(
+            "Devolve imediatamente o controle das ventoinhas ao firmware automático"
+        )
+        self.botao_restaurar_auto.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Restaurar controle automático do firmware"],
+        )
+        self.botao_restaurar_auto.connect("clicked", lambda *_: self.restaurar_automatico())
+        topo.append(self.botao_restaurar_auto)
+        painel.append(topo)
+
+        # Callouts específicos do controle (emergência, piso térmico e erro)
+        self.caixa_emergencia, self.rotulo_emergencia = self._criar_callout(
+            icone="dialog-error-symbolic",
+            titulo="Emergência térmica ativa",
+            classe="nitrofin-callout-error",
+        )
+        self.caixa_emergencia.set_visible(False)
+        painel.append(self.caixa_emergencia)
+
+        self.caixa_piso, self.rotulo_piso = self._criar_callout(
+            icone="dialog-warning-symbolic",
+            titulo="Piso térmico de segurança aplicado",
+            classe="nitrofin-callout-warning",
+        )
+        self.caixa_piso.set_visible(False)
+        painel.append(self.caixa_piso)
+
+        self.caixa_erro_controle, self.rotulo_erro_controle = self._criar_callout(
+            icone="dialog-error-symbolic",
+            titulo="Controle indisponível ou recusado",
+            classe="nitrofin-callout-error",
+        )
+        self.caixa_erro_controle.set_visible(False)
+        painel.append(self.caixa_erro_controle)
+
+        # Seletor dos 4 modos (Automático, Máximo, Manual, Curva térmica)
+        rotulo_modos = Gtk.Label(label="Modo de controle")
+        rotulo_modos.set_xalign(0.0)
+        rotulo_modos.add_css_class("heading")
+        painel.append(rotulo_modos)
+
+        caixa_modos = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        caixa_modos.add_css_class("linked")
+        caixa_modos.set_homogeneous(True)
+
+        grupo_toggle: Gtk.ToggleButton | None = None
+        for chave_modo, rotulo in (
+            ("auto", "Automático"),
+            ("max", "Máximo (100%)"),
+            ("manual", "Manual"),
+            ("curva", "Curva térmica"),
+        ):
+            botao = Gtk.ToggleButton(label=rotulo)
+            botao.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [f"Modo de ventoinhas: {ROTULOS_MODO_CONTROLE[chave_modo]}"],
+            )
+            if grupo_toggle is None:
+                grupo_toggle = botao
+            else:
+                botao.set_group(grupo_toggle)
+            botao.connect("toggled", self._ao_alternar_modo, chave_modo)
+            caixa_modos.append(botao)
+            self.botoes_modo[chave_modo] = botao
+        painel.append(caixa_modos)
+
+        # Painel do modo Manual (sliders + botão explícito Aplicar velocidades)
+        self.painel_manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.painel_manual.set_visible(False)
+
+        self.slider_cpu, self.label_cpu_pct = self._criar_linha_slider(
+            "Ventoinha CPU",
+            "Velocidade manual da ventoinha da CPU em porcentagem",
+            50,
+            self.painel_manual,
+        )
+        self.slider_gpu, self.label_gpu_pct = self._criar_linha_slider(
+            "Ventoinha GPU",
+            "Velocidade manual da ventoinha da GPU em porcentagem",
+            50,
+            self.painel_manual,
+        )
+
+        acoes_manual = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        acoes_manual.add_css_class("nitrofin-control-actions")
+        acoes_manual.set_halign(Gtk.Align.END)
+
+        self.botao_aplicar_manual = Gtk.Button(label="Aplicar velocidades")
+        self.botao_aplicar_manual.add_css_class("suggested-action")
+        self.botao_aplicar_manual.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Aplicar velocidades manuais de CPU e GPU"],
+        )
+        self.botao_aplicar_manual.connect("clicked", lambda *_: self.aplicar_velocidades_manuais())
+        acoes_manual.append(self.botao_aplicar_manual)
+        self.painel_manual.append(acoes_manual)
+        painel.append(self.painel_manual)
+
+        # Painel do modo Curva térmica (Silencioso, Equilibrado, Desempenho)
+        self.painel_curva = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.painel_curva.set_visible(False)
+
+        rotulo_curva = Gtk.Label(label="Preset de curva térmica (com histerese e piso térmico)")
+        rotulo_curva.set_xalign(0.0)
+        rotulo_curva.add_css_class("caption")
+        self.painel_curva.append(rotulo_curva)
+
+        caixa_curvas = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        caixa_curvas.add_css_class("linked")
+        caixa_curvas.set_homogeneous(True)
+
+        grupo_curva: Gtk.ToggleButton | None = None
+        for preset in CURVAS_PADRAO:
+            rotulo_preset = ROTULOS_PRESET_CURVA.get(preset, preset)
+            btn_curva = Gtk.ToggleButton(label=rotulo_preset)
+            btn_curva.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [f"Ativar curva térmica {rotulo_preset}"],
+            )
+            if grupo_curva is None:
+                grupo_curva = btn_curva
+            else:
+                btn_curva.set_group(grupo_curva)
+            btn_curva.connect("toggled", self._ao_selecionar_curva, preset)
+            caixa_curvas.append(btn_curva)
+            self.botoes_curva[preset] = btn_curva
+        self.painel_curva.append(caixa_curvas)
+        painel.append(self.painel_curva)
+
+        self.grupo_controle.add(painel)
+
+        self.linha_evento_controle = _criar_linha_informativa(
+            "Estado confirmado do controlador",
+            "Aguardando resposta do serviço nitrofind…",
+        )
+        self.grupo_controle.add(self.linha_evento_controle)
+
+    def _criar_linha_slider(
+        self,
+        titulo: str,
+        rotulo_acessivel: str,
+        valor_inicial: int,
+        container: Gtk.Box,
+    ) -> tuple[Gtk.Scale, Gtk.Label]:
+        linha = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        linha.set_valign(Gtk.Align.CENTER)
+
+        lbl_nome = Gtk.Label(label=titulo)
+        lbl_nome.set_xalign(0.0)
+        lbl_nome.set_width_chars(14)
+        linha.append(lbl_nome)
+
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        slider.set_digits(0)
+        slider.set_draw_value(False)
+        slider.set_hexpand(True)
+        slider.set_value(valor_inicial)
+        slider.update_property([Gtk.AccessibleProperty.LABEL], [rotulo_acessivel])
+        linha.append(slider)
+
+        lbl_valor = Gtk.Label(label=f"{valor_inicial}%")
+        lbl_valor.set_xalign(1.0)
+        lbl_valor.add_css_class("nitrofin-slider-value")
+        linha.append(lbl_valor)
+
+        slider.connect(
+            "value-changed",
+            lambda s, lbl=lbl_valor: lbl.set_label(f"{int(round(s.get_value()))}%"),
+        )
+        container.append(linha)
+        return slider, lbl_valor
 
     def _criar_callout(
         self,
@@ -299,7 +549,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         return caixa, lbl_corpo
 
     def atualizar_agora(self) -> EstadoPainel:
-        """Coleta um novo snapshot do provedor e atualiza a interface sem travar."""
+        """Coleta um novo snapshot do provedor e atualiza telemetria e controle."""
         try:
             snapshot = self.provedor.coletar_snapshot()
             novo_estado = construir_estado_painel(snapshot)
@@ -307,19 +557,260 @@ class JanelaNitrofin(Adw.ApplicationWindow):
             novo_estado = marcar_erro_coleta(self.estado_atual, exc)
 
         self.aplicar_estado(novo_estado)
+        if self.cliente_controle is not None:
+            self.atualizar_status_controle()
         return novo_estado
 
-    def aplicar_estado(self, estado: EstadoPainel) -> None:
-        """Reflete um EstadoPainel imutável em todos os widgets da janela."""
-        self.estado_atual = estado
+    def atualizar_status_controle(self) -> EstadoControleUI:
+        """Consulta o status do serviço de controle sem enviar comandos de escrita."""
+        if self.cliente_controle is None:
+            estado_ctrl = construir_estado_controle_sem_servico()
+            self.aplicar_estado_controle(estado_ctrl)
+            return estado_ctrl
 
-        # Cabeçalho e banner
+        try:
+            bruto = self.cliente_controle.obter_status()
+            estado_ctrl = construir_estado_controle(bruto)
+        except Exception as exc:
+            eh_simulado = getattr(self.cliente_controle, "cenario", None) is not None
+            estado_ctrl = marcar_erro_controle(
+                self.estado_controle_atual if self.estado_controle_atual.cliente_configurado else None,
+                exc,
+                eh_simulado=eh_simulado,
+            )
+
+        self.aplicar_estado_controle(estado_ctrl)
+        return estado_ctrl
+
+    def _executar_acao_controle(self, acao) -> EstadoControleUI:
+        if self.cliente_controle is None:
+            return self.estado_controle_atual
+        try:
+            bruto = acao()
+            estado_ctrl = construir_estado_controle(bruto)
+        except Exception as exc:
+            eh_simulado = getattr(self.cliente_controle, "cenario", None) is not None
+            estado_ctrl = marcar_erro_controle(
+                self.estado_controle_atual if self.estado_controle_atual.cliente_configurado else None,
+                exc,
+                eh_simulado=eh_simulado,
+            )
+        self.aplicar_estado_controle(estado_ctrl)
+        return estado_ctrl
+
+    def definir_modo_automatico(self) -> EstadoControleUI:
+        return self._executar_acao_controle(lambda: self.cliente_controle.definir_automatico())
+
+    def definir_modo_maximo(self) -> EstadoControleUI:
+        return self._executar_acao_controle(lambda: self.cliente_controle.definir_maximo())
+
+    def aplicar_velocidades_manuais(
+        self,
+        cpu_pct: int | None = None,
+        gpu_pct: int | None = None,
+    ) -> EstadoControleUI:
+        if cpu_pct is None and self.slider_cpu is not None:
+            cpu_pct = int(round(self.slider_cpu.get_value()))
+        if gpu_pct is None and self.slider_gpu is not None:
+            gpu_pct = int(round(self.slider_gpu.get_value()))
+        cpu_final = 50 if cpu_pct is None else int(cpu_pct)
+        gpu_final = 50 if gpu_pct is None else int(gpu_pct)
+        return self._executar_acao_controle(
+            lambda: self.cliente_controle.definir_manual(cpu_final, gpu_final)
+        )
+
+    def definir_curva(self, preset: str) -> EstadoControleUI:
+        return self._executar_acao_controle(lambda: self.cliente_controle.definir_curva(preset))
+
+    def restaurar_automatico(self) -> EstadoControleUI:
+        return self._executar_acao_controle(lambda: self.cliente_controle.restaurar_automatico())
+
+    def _ao_alternar_modo(self, botao: Gtk.ToggleButton, chave_modo: str) -> None:
+        if self._sincronizando_controles or not botao.get_active():
+            return
+        self._painel_modo_visivel = chave_modo
+        if self.painel_manual is not None:
+            self.painel_manual.set_visible(chave_modo == "manual")
+        if self.painel_curva is not None:
+            self.painel_curva.set_visible(chave_modo == "curva")
+
+        if chave_modo == "auto":
+            self.definir_modo_automatico()
+        elif chave_modo == "max":
+            self.definir_modo_maximo()
+
+    def _ao_selecionar_curva(self, botao: Gtk.ToggleButton, preset: str) -> None:
+        if self._sincronizando_controles or not botao.get_active():
+            return
+        self.definir_curva(preset)
+
+    def aplicar_estado_controle(self, estado: EstadoControleUI) -> None:
+        """Reflete um EstadoControleUI imutável nos widgets de controle."""
+        self.estado_controle_atual = estado
+        self._atualizar_cabecalho_e_badges()
+
+        if self.cliente_controle is None:
+            return
+
+        assert self.badge_origem_controle is not None
+        assert self.badge_status_controle is not None
+        assert self.botao_restaurar_auto is not None
+        assert self.caixa_emergencia is not None and self.rotulo_emergencia is not None
+        assert self.caixa_piso is not None and self.rotulo_piso is not None
+        assert self.caixa_erro_controle is not None and self.rotulo_erro_controle is not None
+        assert self.painel_manual is not None and self.painel_curva is not None
+        assert self.slider_cpu is not None and self.slider_gpu is not None
+        assert self.botao_aplicar_manual is not None
+        assert self.linha_evento_controle is not None
+
+        self.badge_origem_controle.set_label(estado.origem_texto)
+        _definir_classes_badge(
+            self.badge_origem_controle,
+            "nitrofin-pill-simulado" if estado.eh_simulado else "nitrofin-pill-real",
+        )
+
+        self.badge_status_controle.set_label(estado.status_servico_texto)
+        if estado.emergencia_termica or estado.acesso_negado or not estado.servico_ativo:
+            _definir_classes_badge(
+                self.badge_status_controle,
+                "nitrofin-pill-error" if (estado.emergencia_termica or estado.acesso_negado) else "nitrofin-pill-warning",
+            )
+        else:
+            _definir_classes_badge(self.badge_status_controle, "nitrofin-pill-readonly")
+
+        # Sensibilidade dos controles: desabilitados quando serviço inativo ou acesso negado
+        habilitado = estado.controles_habilitados
+        for botao in self.botoes_modo.values():
+            botao.set_sensitive(habilitado)
+        for botao in self.botoes_curva.values():
+            botao.set_sensitive(habilitado)
+        self.slider_cpu.set_sensitive(habilitado)
+        self.slider_gpu.set_sensitive(habilitado)
+        self.botao_aplicar_manual.set_sensitive(habilitado)
+        self.botao_restaurar_auto.set_sensitive(habilitado)
+
+        if estado.mostrar_destaque_restaurar:
+            self.botao_restaurar_auto.add_css_class("suggested-action")
+        else:
+            self.botao_restaurar_auto.remove_css_class("suggested-action")
+
+        # Callouts de emergência, piso térmico e erro
+        if estado.emergencia_termica and estado.emergencia_texto:
+            self.rotulo_emergencia.set_label(estado.emergencia_texto)
+            self.caixa_emergencia.set_visible(True)
+        else:
+            self.caixa_emergencia.set_visible(False)
+
+        if estado.piso_seguranca_ativo and estado.piso_resumo_texto:
+            self.rotulo_piso.set_label(estado.piso_resumo_texto)
+            self.caixa_piso.set_visible(True)
+        else:
+            self.caixa_piso.set_visible(False)
+
+        if estado.erro_controle:
+            self.rotulo_erro_controle.set_label(estado.erro_controle)
+            self.caixa_erro_controle.set_visible(True)
+        else:
+            self.caixa_erro_controle.set_visible(False)
+
+        # Sincronizar botões de modo, sliders e curva com o estado confirmado pelo serviço
+        self._sincronizando_controles = True
+        try:
+            self._painel_modo_visivel = estado.modo
+            if estado.modo in self.botoes_modo:
+                self.botoes_modo[estado.modo].set_active(True)
+            self.painel_manual.set_visible(estado.modo == "manual")
+            self.painel_curva.set_visible(estado.modo == "curva")
+
+            if estado.alvo_cpu_pct is not None:
+                self.slider_cpu.set_value(estado.alvo_cpu_pct)
+            if estado.alvo_gpu_pct is not None:
+                self.slider_gpu.set_value(estado.alvo_gpu_pct)
+
+            if estado.preset_curva and estado.preset_curva in self.botoes_curva:
+                self.botoes_curva[estado.preset_curva].set_active(True)
+        finally:
+            self._sincronizando_controles = False
+
+        detalhes_evento = [f"Modo: {estado.modo_texto}"]
+        if estado.preset_curva_texto:
+            detalhes_evento.append(f"Curva: {estado.preset_curva_texto}")
+        if estado.aplicado_cpu_pct is not None and estado.aplicado_gpu_pct is not None:
+            detalhes_evento.append(
+                f"Aplicado: CPU {estado.aplicado_cpu_pct}% / GPU {estado.aplicado_gpu_pct}%"
+            )
+        if estado.ultimo_evento:
+            detalhes_evento.append(estado.ultimo_evento)
+        self.linha_evento_controle.set_subtitle(" • ".join(detalhes_evento))
+
+    def _atualizar_cabecalho_e_badges(self) -> None:
+        estado = self.estado_atual
+        if estado is None:
+            return
+        ctrl = self.estado_controle_atual
+
         subtitulo_origem = "Dados simulados" if estado.eh_simulado else "Leitura real"
-        self.titulo_janela.set_subtitle(f"{subtitulo_origem} • Somente leitura")
+        if ctrl.cliente_configurado and ctrl.servico_ativo:
+            sufixo_modo = (
+                f"Controle simulado ({ctrl.modo_texto})"
+                if ctrl.eh_simulado
+                else f"Controle ativo ({ctrl.modo_texto})"
+            )
+        else:
+            sufixo_modo = "Somente leitura"
+        self.titulo_janela.set_subtitle(f"{subtitulo_origem} • {sufixo_modo}")
 
-        self.banner.set_title(estado.banner_titulo)
-        self.banner.set_button_label("Tentar novamente" if estado.desatualizado else "")
-        self.banner.set_revealed(estado.banner_visivel)
+        # Banner superior prioriza erro de coleta, depois emergência térmica, depois modo simulado
+        if estado.desatualizado:
+            self.banner.set_title(estado.banner_titulo)
+            self.banner.set_button_label("Tentar novamente")
+            self.banner.set_revealed(True)
+        elif ctrl.emergencia_termica:
+            self.banner.set_title(
+                "Emergência térmica ativa — ventoinhas em 100% pelo serviço de proteção."
+            )
+            self.banner.set_button_label("")
+            self.banner.set_revealed(True)
+        elif estado.eh_simulado or (ctrl.cliente_configurado and ctrl.eh_simulado):
+            if estado.eh_simulado and ctrl.cliente_configurado and ctrl.eh_simulado:
+                titulo_banner = (
+                    "Modo simulado ativo (telemetria e controle) — "
+                    "nenhuma leitura ou escrita física no equipamento."
+                )
+            elif ctrl.cliente_configurado and ctrl.eh_simulado:
+                titulo_banner = (
+                    "Controle de ventoinhas simulado — "
+                    "nenhum comando físico está sendo enviado ao hardware."
+                )
+            else:
+                titulo_banner = estado.banner_titulo
+            self.banner.set_title(titulo_banner)
+            self.banner.set_button_label("")
+            self.banner.set_revealed(True)
+        else:
+            self.banner.set_title("")
+            self.banner.set_button_label("")
+            self.banner.set_revealed(False)
+
+        if ctrl.cliente_configurado and ctrl.servico_ativo:
+            texto_modo = (
+                f"Controle simulado • {ctrl.modo_texto}"
+                if ctrl.eh_simulado
+                else f"Controle ativo • {ctrl.modo_texto}"
+            )
+            self.badge_modo.set_label(texto_modo)
+            _definir_classes_badge(
+                self.badge_modo,
+                "nitrofin-pill-simulado" if ctrl.eh_simulado else "nitrofin-pill-readonly",
+            )
+        else:
+            self.badge_modo.set_label(estado.modo_texto)
+            _definir_classes_badge(self.badge_modo, "nitrofin-pill-readonly")
+
+    def aplicar_estado(self, estado: EstadoPainel) -> None:
+        """Reflete um EstadoPainel imutável em todos os widgets de telemetria."""
+        self.estado_atual = estado
+        self._atualizar_cabecalho_e_badges()
 
         # Badges
         self.badge_origem.set_label(estado.origem_texto)
@@ -327,10 +818,11 @@ class JanelaNitrofin(Adw.ApplicationWindow):
             self.badge_origem,
             "nitrofin-pill-simulado" if estado.eh_simulado else "nitrofin-pill-real",
         )
-        self.badge_modo.set_label(estado.modo_texto)
 
         if estado.desatualizado:
-            self.badge_atualizacao.set_label(f"Desatualizado • Última leitura às {estado.horario_texto}")
+            self.badge_atualizacao.set_label(
+                f"Desatualizado • Última leitura às {estado.horario_texto}"
+            )
             _definir_classes_badge(self.badge_atualizacao, "nitrofin-pill-error")
         else:
             self.badge_atualizacao.set_label(f"Atualizado às {estado.horario_texto}")
@@ -513,7 +1005,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
                 application_name="Nitrofin",
                 version=__version__,
                 comments=(
-                    "Monitoramento térmico e de energia em modo somente leitura "
+                    "Monitoramento térmico e controle seguro de ventoinhas "
                     "para Acer Nitro AN515-58 no Bluefin LTS."
                 ),
                 license_type=Gtk.License.MIT_X11,
@@ -526,7 +1018,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
                 application_name="Nitrofin",
                 version=__version__,
                 comments=(
-                    "Monitoramento térmico e de energia em modo somente leitura "
+                    "Monitoramento térmico e controle seguro de ventoinhas "
                     "para Acer Nitro AN515-58 no Bluefin LTS."
                 ),
                 license_type=Gtk.License.MIT_X11,
