@@ -3,7 +3,12 @@
 import unittest
 
 from nitrofin.contrato import (
+    EstadoRecursosOpcionais,
+    IdentificacaoEquipamento,
+    LeituraSensor,
+    LeituraVentoinha,
     ProvedorLeitura,
+    SnapshotSistema,
     formatar_rpm_pt,
     formatar_temperatura_pt,
     rotulo_perfil_energia,
@@ -51,6 +56,24 @@ class TesteContratoEFicticio(unittest.TestCase):
         self.assertEqual(formatar_rpm_pt(None), "Indisponível")
         self.assertEqual(rotulo_perfil_termico("balanced-performance"), "Desempenho")
         self.assertEqual(rotulo_perfil_energia("power-saver"), "Economia de energia")
+
+
+    def test_validacao_coerencia_contrato(self):
+        with self.assertRaises(ValueError):
+            LeituraSensor("cpu", "Processador", None, True)
+        with self.assertRaises(ValueError):
+            LeituraSensor("gpu", "GPU dedicada", 0.0, True)
+        with self.assertRaises(ValueError):
+            LeituraVentoinha("cpu", "Ventoinha CPU", 25000, "auto", True)
+        with self.assertRaises(ValueError):
+            SnapshotSistema(
+                origem="simulado",
+                equipamento=IdentificacaoEquipamento(),
+                recursos_opcionais=EstadoRecursosOpcionais(controle_fisico_autorizado=True),
+                somente_leitura=True,
+            )
+        caps_ausente = ProvedorFicticio("sensores_ausentes").capacidades()
+        self.assertFalse(caps_ausente["energia_sistema"])
 
 
 if __name__ == "__main__":

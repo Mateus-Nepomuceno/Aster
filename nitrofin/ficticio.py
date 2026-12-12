@@ -46,7 +46,7 @@ class ProvedorFicticio:
             "sensores": [] if ausente else ["cpu", "gpu", "sistema"],
             "ventoinhas": [] if ausente else ["cpu", "gpu"],
             "perfil_termico": not ausente,
-            "energia_sistema": True,
+            "energia_sistema": not ausente,
             "bateria": not ausente,
             "rgb_quatro_zonas": False,
             "limite_carga": False,
