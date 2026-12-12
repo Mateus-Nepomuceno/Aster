@@ -1,0 +1,97 @@
+/* Estilos complementares do painel Nitrofin sobre GTK 4 + libadwaita.
+ * Usa exclusivamente cores semânticas do tema para respeitar modo claro,
+ * modo escuro e alto contraste do GNOME.
+ */
+
+.nitrofin-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 600;
+  border: 1px solid alpha(currentColor, 0.22);
+}
+
+.nitrofin-pill-real {
+  background-color: alpha(@success_bg_color, 0.16);
+  color: @success_color;
+  border-color: alpha(@success_color, 0.35);
+}
+
+.nitrofin-pill-simulado {
+  background-color: alpha(@warning_bg_color, 0.20);
+  color: @warning_color;
+  border-color: alpha(@warning_color, 0.42);
+}
+
+.nitrofin-pill-readonly {
+  background-color: alpha(@accent_bg_color, 0.14);
+  color: @accent_color;
+  border-color: alpha(@accent_color, 0.32);
+}
+
+.nitrofin-pill-muted {
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.78);
+  border-color: alpha(currentColor, 0.18);
+}
+
+.nitrofin-pill-warning {
+  background-color: alpha(@warning_bg_color, 0.18);
+  color: @warning_color;
+  border-color: alpha(@warning_color, 0.40);
+}
+
+.nitrofin-pill-error {
+  background-color: alpha(@error_bg_color, 0.18);
+  color: @error_color;
+  border-color: alpha(@error_color, 0.42);
+}
+
+.nitrofin-metric-value {
+  font-size: 1.05em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nitrofin-metric-muted {
+  font-size: 0.95em;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.nitrofin-metric-warning {
+  color: @warning_color;
+}
+
+.nitrofin-metric-error {
+  color: @error_color;
+}
+
+.nitrofin-callout {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid alpha(currentColor, 0.22);
+}
+
+.nitrofin-callout-warning {
+  background-color: alpha(@warning_bg_color, 0.14);
+  border-color: alpha(@warning_color, 0.40);
+}
+
+.nitrofin-callout-error {
+  background-color: alpha(@error_bg_color, 0.14);
+  border-color: alpha(@error_color, 0.42);
+}
+
+.nitrofin-callout-title {
+  font-weight: 700;
+}
+
+.nitrofin-status-bar {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+.nitrofin-notice-label {
+  opacity: 0.85;
+}
