@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from .controle_contrato import (
     CURVAS_PADRAO,
+    TEMP_CRITICA_CPU_C,
+    TEMP_CRITICA_GPU_C,
     AcessoNegadoControle,
     ComandoInvalidoControle,
     EstadoControleVentoinhas,
@@ -124,6 +126,28 @@ class ClienteControleFicticio:
         )
         return self._estado
 
+    def _em_emergencia(self) -> bool:
+        return (
+            self._estado.emergencia_termica
+            or (self._temp_cpu_c is not None and self._temp_cpu_c >= TEMP_CRITICA_CPU_C)
+            or (self._temp_gpu_c is not None and self._temp_gpu_c >= TEMP_CRITICA_GPU_C)
+        )
+
+    def _estado_emergencia(self, motivo: str) -> EstadoControleVentoinhas:
+        self._estado = EstadoControleVentoinhas(
+            servico_ativo=True,
+            origem="simulado",
+            modo="max",
+            alvo_cpu_pct=100,
+            alvo_gpu_pct=100,
+            aplicado_cpu_pct=100,
+            aplicado_gpu_pct=100,
+            piso_seguranca_ativo=True,
+            emergencia_termica=True,
+            ultimo_evento=motivo,
+        )
+        return self._estado
+
     def definir_manual(self, cpu_pct: int, gpu_pct: int) -> EstadoControleVentoinhas:
         self._checar_permissao()
         try:
@@ -131,6 +155,11 @@ class ClienteControleFicticio:
             gpu_req = validar_percentual_ventoinha(gpu_pct, "GPU")
         except ValueError as exc:
             raise ComandoInvalidoControle(str(exc)) from exc
+
+        if self._em_emergencia():
+            return self._estado_emergencia(
+                "Emergência térmica ativa: pedido manual bloqueado; ventoinhas mantidas em 100% (simulado)."
+            )
 
         piso_cpu = calcular_piso_seguranca(self._temp_cpu_c)
         piso_gpu = calcular_piso_seguranca(self._temp_gpu_c)
@@ -161,6 +190,10 @@ class ClienteControleFicticio:
         if preset not in CURVAS_PADRAO:
             raise ComandoInvalidoControle(
                 f"Preset de curva desconhecido: {preset!r}. Use: {', '.join(CURVAS_PADRAO)}"
+            )
+        if self._em_emergencia():
+            return self._estado_emergencia(
+                f"Emergência térmica ativa: curva '{preset}' sobreposta; ventoinhas mantidas em 100% (simulado)."
             )
         piso_cpu = calcular_piso_seguranca(self._temp_cpu_c)
         piso_gpu = calcular_piso_seguranca(self._temp_gpu_c)

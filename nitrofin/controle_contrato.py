@@ -11,6 +11,7 @@ thomasmartinoa/nitro-control (MIT License, Copyright (c) 2026 thomasmartinoa).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import math
 from typing import Literal, Protocol, Sequence, runtime_checkable
 
 from .contrato import agora_iso
@@ -90,9 +91,16 @@ class ComandoInvalidoControle(ErroControle):
 
 
 def calcular_piso_seguranca(temp_c: float | None) -> int:
-    """Retorna o percentual mínimo obrigatório para a temperatura informada."""
+    """Retorna o percentual mínimo obrigatório para a temperatura informada.
+
+    Valores não finitos (NaN/inf) falham de forma segura retornando 100%.
+    """
     if temp_c is None:
         return 0
+    if isinstance(temp_c, bool) or not isinstance(temp_c, (int, float)):
+        raise ValueError(f"Temperatura inválida para piso térmico: {temp_c!r}")
+    if not math.isfinite(temp_c):
+        return 100
     piso = 0
     for limiar_c, pct_min in PISO_SEGURANCA:
         if temp_c >= limiar_c:
@@ -112,7 +120,12 @@ def validar_curva(pontos: Sequence[Sequence[float]]) -> tuple[tuple[int, int], .
     for ponto in pontos:
         if not isinstance(ponto, (list, tuple)) or len(ponto) != 2:
             raise ValueError("Cada ponto da curva deve ser [temperatura_c, percentual].")
-        temp_c, pct = float(ponto[0]), float(ponto[1])
+        bruto_t, bruto_p = ponto[0], ponto[1]
+        if isinstance(bruto_t, bool) or isinstance(bruto_p, bool):
+            raise ValueError("Pontos da curva não aceitam valores booleanos.")
+        temp_c, pct = float(bruto_t), float(bruto_p)
+        if not math.isfinite(temp_c) or not math.isfinite(pct):
+            raise ValueError("Pontos da curva exigem números finitos.")
         if not (TEMP_MIN_CURVA_C <= temp_c <= TEMP_MAX_CURVA_C):
             raise ValueError(
                 f"Temperatura {temp_c} °C fora da faixa permitida ({TEMP_MIN_CURVA_C}..{TEMP_MAX_CURVA_C} °C)."
@@ -170,8 +183,26 @@ class EstadoControleVentoinhas:
             val = getattr(self, campo)
             if val is not None:
                 validar_percentual_ventoinha(val, campo)
+        if isinstance(self.falhas_sensor_consecutivas, bool) or not isinstance(
+            self.falhas_sensor_consecutivas, int
+        ):
+            raise ValueError("falhas_sensor_consecutivas deve ser inteiro.")
         if self.falhas_sensor_consecutivas < 0:
             raise ValueError("falhas_sensor_consecutivas não pode ser negativo.")
+        if not self.servico_ativo:
+            if self.modo != "auto":
+                raise ValueError("Serviço inativo não pode declarar modo diferente de 'auto'.")
+            if self.emergencia_termica or self.piso_seguranca_ativo:
+                raise ValueError(
+                    "Serviço inativo não pode sinalizar emergência térmica ou piso ativo."
+                )
+        if self.emergencia_termica:
+            if self.modo != "max":
+                raise ValueError("Emergência térmica exige modo 'max'.")
+            if (self.aplicado_cpu_pct is not None and self.aplicado_cpu_pct != 100) or (
+                self.aplicado_gpu_pct is not None and self.aplicado_gpu_pct != 100
+            ):
+                raise ValueError("Emergência térmica exige 100% nas ventoinhas aplicadas.")
 
     @property
     def rotulo_modo(self) -> str:
