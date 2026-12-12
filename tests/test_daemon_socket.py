@@ -147,7 +147,8 @@ class TesteDaemonUnixSocket(unittest.TestCase):
         self._subir_servidor_thread(grupos=("grupo_inexistente_nitrofin_999",), uids=())
         cliente = ClienteControleSocket(self.socket_path)
 
-        self.assertFalse(cliente.disponivel())
+        # Serviço está ativo (respondeu acesso_negado), distinguindo de ServicoIndisponivel
+        self.assertTrue(cliente.disponivel())
         with self.assertRaises(AcessoNegadoControle):
             cliente.obter_status()
         with self.assertRaises(AcessoNegadoControle):
@@ -261,6 +262,24 @@ class TesteDaemonUnixSocket(unittest.TestCase):
         self.assertEqual((self.pasta_acer / "pwm1_enable").read_text().strip(), "2")
         self.assertEqual((self.pasta_acer / "pwm2_enable").read_text().strip(), "2")
         self.assertFalse(self.socket_path.exists())
+
+    def test_cli_restore_auto_retorna_codigo_1_quando_retorno_nao_confirmado(self) -> None:
+        from unittest.mock import patch
+        from nitrofin.controle.daemon import main as daemon_main
+        from nitrofin.controle.hw_pwm import ResultadoEscritaPwm
+
+        falso_res = ResultadoEscritaPwm(
+            hwmon_acer="hwmon5",
+            modo_solicitado="auto",
+            pwm1_enable_escrito=2,
+            pwm2_enable_escrito=2,
+            pwm1_enable_lido=1,
+            pwm2_enable_lido=2,
+            retorno_confirmado=False,
+        )
+        with patch("nitrofin.controle.daemon.ControladorPwmAcer.aplicar_automatico", return_value=falso_res):
+            rc = daemon_main(["--sys-root", str(self.sys_root), "--restore-auto"])
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

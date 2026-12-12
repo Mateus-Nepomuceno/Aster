@@ -108,11 +108,13 @@ class ClienteControleSocket:
         return data
 
     def disponivel(self) -> bool:
-        """Retorna True se o serviço responde ao `ping` com autorização válida."""
+        """Retorna True se o serviço está ativo (inclusive quando responde acesso negado)."""
         try:
             dados = self._enviar("ping")
             return bool(dados.get("versao"))
-        except (ServicoIndisponivel, AcessoNegadoControle, ErroControle):
+        except AcessoNegadoControle:
+            return True
+        except (ServicoIndisponivel, ErroControle):
             return False
 
     def obter_status(self) -> EstadoControleVentoinhas:

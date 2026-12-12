@@ -6,6 +6,7 @@ simulado), sem jamais tocar no `/sys` real do computador.
 
 from __future__ import annotations
 
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -171,6 +172,22 @@ class TesteMotorPwmContencao(unittest.TestCase):
 
         # Mesmo com erro no canal 1, canal 2 foi restaurado para auto (2)
         self.assertEqual((pasta / "pwm2_enable").read_text().strip(), "2")
+
+    def test_o_nofollow_rejeita_symlink_interno_no_leaf_e_nao_cria_arquivo_ausente(self) -> None:
+        pasta = _criar_arvore_acer_pwm(self.sys_root, usar_symlink_interno=False)
+        pwm = ControladorPwmAcer(self.sys_root)
+
+        # Symlink no leaf apontando até para outro arquivo dentro do mesmo hwmon é rejeitado (O_NOFOLLOW)
+        (pasta / "pwm1").unlink()
+        (pasta / "pwm1").symlink_to(pasta / "pwm2")
+        with self.assertRaises(ErroControle):
+            pwm.aplicar_manual(50, 50)
+
+        # Arquivo ausente NÃO é criado (sem O_CREAT)
+        (pasta / "pwm1").unlink()
+        with self.assertRaises(ErroControle):
+            pwm.aplicar_manual(50, 50)
+        self.assertFalse((pasta / "pwm1").exists())
 
 
 class TesteCurvaHistereseRampaEmergencia(unittest.TestCase):
@@ -349,6 +366,23 @@ class TesteControladorFailSafe(unittest.TestCase):
         self.assertEqual(st.modo, "curva")
         self.assertEqual(st.falhas_sensor_consecutivas, 0)
         self.assertEqual(st.aplicado_gpu_pct, CURVAS_PADRAO["silencioso"][0][1])
+
+    def test_falha_parcial_em_curva_faz_rollback_para_auto_e_sincroniza_estado(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("Permissão 0444 é ignorada como root.")
+        ctrl = ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False)
+        ctrl.inicializar_automatico()
+
+        alvo_en2 = self.pasta / "pwm2_enable"
+        alvo_en2.chmod(0o444)
+        self.addCleanup(lambda: alvo_en2.chmod(0o644))
+
+        with self.assertRaises(ErroControle):
+            ctrl.definir_curva(preset="equilibrado")
+
+        self.assertEqual(ctrl._modo_configurado, "auto")
+        self.assertEqual(ctrl.obter_status().modo, "auto")
+        self.assertEqual((self.pasta / "pwm1_enable").read_text().strip(), "2")
 
 
 if __name__ == "__main__":
