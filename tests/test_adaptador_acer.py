@@ -267,7 +267,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
         )
         real_ler = __import__("nitrofin.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
 
-        def fake_ler(caminho: Path) -> ResultadoLeituraArquivo:
+        def fake_ler(caminho: Path, **kwargs: object) -> ResultadoLeituraArquivo:
             if caminho.name == "pwm2_enable":
                 return ResultadoLeituraArquivo(
                     existe=True,
@@ -275,7 +275,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
                     erro_errno=errno.ENXIO,
                     motivo_erro="Erro de leitura no kernel (errno 6)",
                 )
-            return real_ler(caminho)
+            return real_ler(caminho, **kwargs)
 
         with patch("nitrofin.adaptador.sysfs.ler_arquivo_sysfs", side_effect=fake_ler):
             fans = {v.chave: v for v in ler_ventoinhas(self.sys_root)}
@@ -402,7 +402,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
         )
         real_ler = __import__("nitrofin.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
 
-        def fake_ler(caminho: Path) -> ResultadoLeituraArquivo:
+        def fake_ler(caminho: Path, **kwargs: object) -> ResultadoLeituraArquivo:
             if caminho.name in ("temp1_input", "fan1_input"):
                 return ResultadoLeituraArquivo(
                     existe=True,
@@ -410,7 +410,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
                     erro_errno=errno.EACCES,
                     motivo_erro="Sem permissão de leitura",
                 )
-            return real_ler(caminho)
+            return real_ler(caminho, **kwargs)
 
         provedor = ProvedorAcerLinux(
             sys_root=self.sys_root,
@@ -426,6 +426,107 @@ class TesteAdaptadorAcer(unittest.TestCase):
         self.assertIn("permissão", (cpu.motivo_indisponivel or "").lower())
         self.assertFalse(fan_cpu.disponivel)
         self.assertIn("permissão", (fan_cpu.motivo_indisponivel or "").lower())
+
+    def test_teto_superior_rpm_descarta_valor_implausivel(self) -> None:
+        self.simular(
+            "class/hwmon/hwmon5",
+            name="acer",
+            temp1_input=60000,
+            temp2_input=50000,
+            temp3_input=45000,
+            fan1_input=20001,
+            fan2_input=20000,
+        )
+        provedor = ProvedorAcerLinux(
+            sys_root=self.sys_root,
+            leitor_energia=_leitor_energia_simulado(),
+            permitir_fallback_cpu=False,
+        )
+        snap = provedor.coletar_snapshot()
+        fans = {v.chave: v for v in snap.ventoinhas}
+        self.assertFalse(fans["cpu"].disponivel)
+        self.assertIsNone(fans["cpu"].rpm)
+        self.assertIn("faixa", (fans["cpu"].motivo_indisponivel or "").lower())
+        self.assertTrue(fans["gpu"].disponivel)
+        self.assertEqual(fans["gpu"].rpm, 20000)
+
+    def test_bordas_arredondamento_temperatura_nao_disparam_erro(self) -> None:
+        for invalido in (1, 4, 149995, 149999):
+            with self.subTest(invalido=invalido):
+                self.simular(
+                    "class/hwmon/hwmon5",
+                    name="acer",
+                    temp1_input=invalido,
+                    temp2_input=50000,
+                    temp3_input=45000,
+                )
+                provedor = ProvedorAcerLinux(
+                    sys_root=self.sys_root,
+                    leitor_energia=_leitor_energia_simulado(),
+                    permitir_fallback_cpu=False,
+                )
+                snap = provedor.coletar_snapshot()
+                cpu = next(s for s in snap.sensores if s.chave == "cpu")
+                self.assertFalse(cpu.disponivel)
+                self.assertIsNone(cpu.temperatura_c)
+
+        for valido, esperado in ((5, 0.01), (149994, 149.99)):
+            with self.subTest(valido=valido):
+                self.simular(
+                    "class/hwmon/hwmon5",
+                    name="acer",
+                    temp1_input=valido,
+                    temp2_input=50000,
+                    temp3_input=45000,
+                )
+                provedor = ProvedorAcerLinux(
+                    sys_root=self.sys_root,
+                    leitor_energia=_leitor_energia_simulado(),
+                    permitir_fallback_cpu=False,
+                )
+                snap = provedor.coletar_snapshot()
+                cpu = next(s for s in snap.sensores if s.chave == "cpu")
+                self.assertTrue(cpu.disponivel)
+                self.assertEqual(cpu.temperatura_c, esperado)
+
+    def test_contencao_symlinks_externos_preserva_internos_e_limite_de_tamanho(self) -> None:
+        # Symlink interno legítimo (espelha /sys/class/hwmon/hwmon* -> ../../devices/...)
+        alvo_interno = self.simular(
+            "devices/platform/acer-wmi/hwmon/hwmon5",
+            name="acer",
+            temp1_input=64000,
+            temp2_input=51000,
+            temp3_input=48000,
+            fan1_input=3100,
+            fan2_input=3400,
+        )
+        pasta_hwmon = self.sys_root / "class/hwmon"
+        pasta_hwmon.mkdir(parents=True, exist_ok=True)
+        (pasta_hwmon / "hwmon5").symlink_to(alvo_interno)
+
+        # Arquivo gigante (> 4096 bytes) deve ser rejeitado com segurança
+        self.simular("class/dmi/id", sys_vendor="A" * 5000, bios_version="V2.21")
+
+        # Symlink apontando para fora de sys_root deve ser bloqueado
+        with TemporaryDirectory(dir=Path(__file__).resolve().parent) as externo_dir:
+            segredo = Path(externo_dir) / "externo.txt"
+            segredo.write_text("SEGREDO-EXTERNO-NAO-VAZAR", encoding="utf-8")
+            (self.sys_root / "class/dmi/id/product_name").symlink_to(segredo)
+
+            provedor = ProvedorAcerLinux(
+                sys_root=self.sys_root,
+                leitor_energia=_leitor_energia_simulado(),
+                permitir_fallback_cpu=False,
+            )
+            snap = provedor.coletar_snapshot()
+
+        self.assertIsNone(snap.equipamento.fabricante)
+        self.assertIsNone(snap.equipamento.modelo)
+        self.assertEqual(snap.equipamento.bios, "V2.21")
+        self.assertNotIn("SEGREDO-EXTERNO-NAO-VAZAR", json.dumps(snap.to_dict(), ensure_ascii=False))
+        cpu = next(s for s in snap.sensores if s.chave == "cpu")
+        self.assertTrue(cpu.disponivel)
+        self.assertEqual(cpu.temperatura_c, 64.0)
 
 
 if __name__ == "__main__":
