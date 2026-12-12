@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Nitrofin — instalador reversível do serviço nitrofind fora da árvore imutável (/opt/nitrofin)
+#
+# Uso:
+#   ./scripts/instalar-servico.sh --dry-run
+#   sudo ./scripts/instalar-servico.sh [--prefix /opt/nitrofin] [--systemd-dir /etc/systemd/system]
+#   sudo ./scripts/instalar-servico.sh --update
+#   sudo ./scripts/instalar-servico.sh --uninstall
+#
+# Modo descartável para testes (sem root e sem tocar no systemd real):
+#   ./scripts/instalar-servico.sh --prefix /tmp/teste --systemd-dir /tmp/teste/systemd --no-systemd
+#
+# Regras de segurança (Bluefin LTS 10):
+# - Nunca grava em /usr, /usr/local, /lib ou /boot.
+# - Antes de remover (--uninstall), devolve as ventoinhas ao controle automático (--restore-auto).
+# - Nunca instala módulos do kernel (linuwu_sense) nem altera Secure Boot.
+
+set -euo pipefail
+
+ACTION="install"
+DRY_RUN=0
+NO_SYSTEMD=0
+PREFIX="/opt/nitrofin"
+SYSTEMD_DIR="/etc/systemd/system"
+
+usage() {
+    cat <<'EOF'
+Nitrofin — empacotamento reversível do serviço nitrofind (fora de /usr e /usr/local)
+
+Opções:
+  --prefix DIR       Diretório de destino do serviço (padrão: /opt/nitrofin)
+  --systemd-dir DIR  Diretório da unit systemd (padrão: /etc/systemd/system)
+  --no-systemd       Não invoca systemctl (para validação em ambiente descartável)
+  --update           Atualiza uma instalação existente mantendo remoção limpa
+  --uninstall        Restaura ventoinhas para automático e remove todos os arquivos
+  --dry-run          Mostra as operações sem alterar nenhum arquivo
+  -h, --help         Exibe esta ajuda
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prefix)
+            [ $# -ge 2 ] || { echo "Erro: --prefix exige um caminho." >&2; exit 2; }
+            PREFIX="$2"
+            shift
+            ;;
+        --prefix=*)
+            PREFIX="${1#*=}"
+            ;;
+        --systemd-dir)
+            [ $# -ge 2 ] || { echo "Erro: --systemd-dir exige um caminho." >&2; exit 2; }
+            SYSTEMD_DIR="$2"
+            shift
+            ;;
+        --systemd-dir=*)
+            SYSTEMD_DIR="${1#*=}"
+            ;;
+        --no-systemd)
+            NO_SYSTEMD=1
+            ;;
+        --update)
+            ACTION="update"
+            ;;
+        --uninstall)
+            ACTION="uninstall"
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Opção desconhecida: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+RESOLVED_PREFIX=$(python3 -B -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$PREFIX")
+RESOLVED_SYSTEMD=$(python3 -B -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$SYSTEMD_DIR")
+
+# Bloqueia estritamente gravação na árvore imutável do sistema
+for ALVO in "$RESOLVED_PREFIX" "$RESOLVED_SYSTEMD"; do
+    case "$ALVO" in
+        /|/usr|/usr/*|/lib|/lib/*|/lib64|/lib64/*|/boot|/boot/*|/sys|/sys/*)
+            echo "Erro: caminho proibido nesta imagem imutável: $ALVO" >&2
+            exit 1
+            ;;
+    esac
+done
+
+# Prefixo do serviço nunca pode ser /etc
+case "$RESOLVED_PREFIX" in
+    /etc|/etc/*)
+        echo "Erro: --prefix do serviço não pode apontar para /etc: $RESOLVED_PREFIX" >&2
+        exit 1
+        ;;
+esac
+
+if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+    echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --no-systemd com prefixo descartável para testar)." >&2
+    exit 1
+fi
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
+
+LIBDIR="$RESOLVED_PREFIX/lib"
+BINDIR="$RESOLVED_PREFIX/bin"
+STATEDIR="$RESOLVED_PREFIX/share"
+MANIFEST="$STATEDIR/manifest-servico.txt"
+BIN_DAEMON="$BINDIR/nitrofind"
+UNIT_FILE="$RESOLVED_SYSTEMD/nitrofind.service"
+
+if [ "$ACTION" = "uninstall" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] Executaria --restore-auto e removeria: $BIN_DAEMON $LIBDIR $STATEDIR $UNIT_FILE"
+        exit 0
+    fi
+    if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl disable --now nitrofind.service 2>/dev/null || true
+    fi
+    if [ "$NO_SYSTEMD" -eq 0 ] && [ -x "$BIN_DAEMON" ]; then
+        "$BIN_DAEMON" --restore-auto 2>/dev/null || true
+    fi
+    rm -f "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST"
+    rm -rf "$LIBDIR"
+    rmdir "$STATEDIR" 2>/dev/null || true
+    rmdir "$BINDIR" 2>/dev/null || true
+    rmdir "$RESOLVED_PREFIX" 2>/dev/null || true
+    rmdir "$RESOLVED_SYSTEMD" 2>/dev/null || true
+    if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload 2>/dev/null || true
+    fi
+    echo "Serviço nitrofind removido de $RESOLVED_PREFIX (ventoinhas devolvidas ao firmware)."
+    exit 0
+fi
+
+if [ ! -d "$REPO_ROOT/nitrofin" ] || [ ! -f "$REPO_ROOT/packaging/nitrofind.service.in" ]; then
+    echo "Erro: estrutura do repositório Nitrofin incompleta em $REPO_ROOT" >&2
+    exit 1
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[dry-run] Ação: $ACTION"
+    echo "[dry-run] Prefixo serviço: $RESOLVED_PREFIX"
+    echo "[dry-run] Unit systemd: $UNIT_FILE"
+    echo "[dry-run] Executável: $BIN_DAEMON"
+    exit 0
+fi
+
+mkdir -p "$LIBDIR" "$BINDIR" "$STATEDIR" "$RESOLVED_SYSTEMD"
+
+rm -rf "$LIBDIR/nitrofin"
+cp -r "$REPO_ROOT/nitrofin" "$LIBDIR/nitrofin"
+find "$LIBDIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+
+cat > "$BIN_DAEMON" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
+exec python3 -B -m nitrofin.controle.daemon "\$@"
+EOF
+chmod 0755 "$BIN_DAEMON"
+
+python3 -B -c '
+import pathlib, sys
+src, dst, bindir = sys.argv[1], sys.argv[2], sys.argv[3]
+text = pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir)
+pathlib.Path(dst).write_text(text, encoding="utf-8")
+' "$REPO_ROOT/packaging/nitrofind.service.in" "$UNIT_FILE" "$BINDIR"
+chmod 0644 "$UNIT_FILE"
+
+cat > "$MANIFEST" <<EOF
+$BIN_DAEMON
+$UNIT_FILE
+$LIBDIR
+EOF
+
+if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    echo "Serviço instalado em $RESOLVED_PREFIX. Para ativar manualmente: systemctl enable --now nitrofind.service"
+else
+    echo "Serviço nitrofind ($ACTION) preparado em $RESOLVED_PREFIX (modo sem systemd)."
+fi
