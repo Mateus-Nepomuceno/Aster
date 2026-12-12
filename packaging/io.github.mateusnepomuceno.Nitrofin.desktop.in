@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Nitrofin
+GenericName=Monitor térmico e de ventoinhas
+Comment=Monitoramento local somente leitura para Acer Nitro AN515-58 no Bluefin LTS
+Exec=@BINDIR@/nitrofin
+Icon=io.github.mateusnepomuceno.Nitrofin
+Terminal=false
+Categories=System;Monitor;Utility;GTK;
+Keywords=Acer;Nitro;temperatura;ventoinha;fan;bateria;TuneD;
+StartupNotify=true
+StartupWMClass=io.github.mateusnepomuceno.Nitrofin
