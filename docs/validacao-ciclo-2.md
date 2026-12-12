@@ -1,132 +1,124 @@
 # Validação Independente de Segurança Térmica e Permissões — Ciclo 2
 
-- **Versão / base avaliada (Fase 2A — 1ª rodada pré-integração)**: contrato controle `v2.0` (`develop@fe37663`, sobre `0.1.0`)
-- **Branch de validação**: `feature/validacao-seguranca-ciclo-2`
+- **Versão / base avaliada (Fase 2A — 2ª rodada pós-integração)**: contrato controle `v2.0` (`develop@249ec34`)
+- **Branch de validação**: `docs/validacao-ciclo-2-rodada-2`
 - **Responsável pela validação independente**: Hugo (Qualidade e segurança térmica)
 - **Ambiente alvo**: Acer Nitro AN515-58 • Bluefin LTS 10
 - **Regime de execução no computador real**: estritamente somente leitura. Nenhum serviço foi instalado, nenhum arquivo foi criado em `/opt`, `/etc/systemd/system`, `/usr`, `/usr/local` ou `/sys`, e todos os testes usam diretórios temporários descartados ao final.
 
 ---
 
-## Status Executivo
+## Parecer Executivo — 2ª Rodada da Fase 2A (100% Simulação)
 
-> **FASE 2A (Simulação — 1ª rodada): EM ANDAMENTO — estrutura de política segregada e auditoria do contrato v2.0 concluídas; aguardando integração de C2-02 (Davi), C2-03 (Elisa) e C2-05 (Nina) para a 2ª rodada.**
+> **PARECER FASE 2A: BLOQUEADO para apresentar o protocolo do 1º teste físico (Fase 2B) ao Mateus até a correção de 4 defeitos objetivos (`C2-BLOQ-01`..`C2-BLOQ-04`).**
 >
-> **FASE 2B (Instalação real do serviço `nitrofind` e qualquer escrita física em `/sys`): ESTRITAMENTE BLOQUEADA** até fechamento completo da Fase 2A com 0 falhas / 0 skips, correção dos achados defensivos e autorização explícita de Mateus sobre ação, risco, interrupção e reversão.
+> **FASE 2B (Escrita física / instalação real do serviço `nitrofind`): MANTIDA ESTRITAMENTE BLOQUEADA.**
 >
-> **MONITORAMENTO SOMENTE LEITURA (`0.1.0`):** continua **preservado e liberável de forma independente**, sem depender do serviço privilegiado.
+> **MONITORAMENTO SOMENTE LEITURA (`0.1.0`):** continua **preservado e liberado de forma independente**, sem depender do serviço privilegiado.
+
+### O que já está APROVADO em simulação na 2ª rodada (`develop@249ec34`)
+- **Todos os 6 achados da 1ª rodada (`C2-ACH-01..06`) corrigidos (`a22252d`)**: emergência preservada no `ClienteControleFicticio`, rejeição de `bool` em `validar_curva` e `EstadoControleVentoinhas`, `NaN`/`inf` fail-safe `100%` em `calcular_piso_seguranca`, invariantes de coerência em `EstadoControleVentoinhas`, alinhamento de `set_fan_curve`, diretivas `systemd` (`CapabilityBoundingSet=`, `RuntimeDirectory=nitrofin`, `RuntimeDirectoryMode=0750`, `UMask=0007`, `RestrictAddressFamilies=AF_UNIX`) e modo descartável automático sem `root` em `scripts/instalar-servico.sh`.
+- **Política AST de escrita segregada (`tests/seguranca/test_politica_somente_leitura.py`)**: `8/8` aprovados em toda a base integrada — escrita de dados em Python isolada exclusivamente a `nitrofin/controle/hw_pwm.py`, zero permissões world-writable (`0666`/`0777`/`S_IWOTH`/`o+w`), zero acesso ao EC (`/dev/port`/`ec_sys`), zero `linuwu_sense` ativo, zero gravação em `/usr` ou `/usr/local`.
+- **Todos os 8 cenários integrados de `tests/seguranca/test_seguranca_ciclo_2.py` (0 skips)**:
+  1. Watchdog de 3 falhas de sensor em `manual`/`curva` → retorno a `pwm1_enable = 2` e `pwm2_enable = 2`.
+  2. `SIGTERM` real no subprocesso `nitrofind` e execução de `--restore-auto` → retorno a `pwm1_enable = 2` e `pwm2_enable = 2`.
+  3. Lacuna de suspensão (`CLOCK_BOOTTIME - CLOCK_MONOTONIC`) → retorno conservador a `pwm1_enable = 2` e `pwm2_enable = 2`.
+  4. Piso térmico (`75/85/90 °C` impedindo `0%`) e emergência crítica (`>= 95 °C` CPU / `>= 90 °C` GPU com saída apenas após queda de `10 °C`).
+  5. Socket Unix `0660` em diretório `0750` (nunca `0666`), `SO_PEERCRED` rejeitando não autorizado (`acesso_negado`), lista fechada de 7 comandos e rejeição de payloads `> 4096` bytes.
+  6. Whitelist estrita de 4 arquivos (`pwm1`, `pwm2`, `pwm1_enable`, `pwm2_enable`) e bloqueio de symlinks escapando de `sys_root` em `hw_pwm.py`.
+  7. `scripts/instalar-servico.sh` + `packaging/nitrofind.service.in` em prefixo e `--systemd-dir` descartáveis: bloqueio de `/usr`, `/usr/local`, `/etc`, `ExecStopPost` com `--restore-auto`, hardening `systemd` e `0` resíduos no `--uninstall`.
+  8. UI de controle (`nitrofin/ui/modelo_controle.py` + `janela.py`): degradação limpa sem serviço, botão explícito para aplicar manual, alerta de piso/emergência e `set_use_markup(False)`.
+
+### Motivo objetivo do bloqueio (4 regressões reproduzidas em `tests/seguranca/test_seguranca_ciclo_2.py`)
+1. **`C2-BLOQ-01` [Crítico — Davi] `nitrofin/controle/daemon.py:218-249, 275-284, 662-663, 861-871`**: `restore_auto` via socket silencia erro de escrita no hardware (`propagar_erro_hw=False`) e responde `ok: true, modo: "auto"`, fazendo a UI mascarar uma falha real de retorno ao firmware. Adicionalmente, `--restore-auto` via CLI retorna `0` mesmo se `retorno_confirmado == False`.
+2. **`C2-BLOQ-02` [Alto — Davi] `nitrofin/controle/daemon.py:328-356, 401-411`**: falha parcial em `definir_manual()` / `definir_curva()` (ex.: `pwm1_enable=1` gravado, mas `pwm2_enable` falha com `EACCES`/`EIO`) deixa `pwm1_enable` preso em `1` sem rollback para `auto` e deixa `self._modo_configurado` preso em `"manual"`/`"curva"` dessincronizado de `self._estado`.
+3. **`C2-BLOQ-03` [Alto — Davi] `nitrofin/controle/hw_pwm.py:154-186`**: TOCTOU e `O_CREAT` na escrita privilegiada — `_validar_alvo_escrita()` chama `alvo.stat()` e depois `_escrever_inteiro()` chama `alvo.open("w")` (`O_CREAT | O_TRUNC`, seguindo symlinks no leaf) em vez de `os.open(alvo_real, os.O_WRONLY | os.O_NOFOLLOW)` + `stat.S_ISREG(os.fstat(fd).st_mode)`.
+4. **`C2-BLOQ-04` [Alto — Nina] `packaging/nitrofind.service.in:6-14`**: unit `systemd` define `RuntimeDirectoryMode=0750` e `UMask=0007` (socket `0660`), mas **não define `Group=`** (ex.: `Group=wheel` ou `Group=nitrofin`). Sem `Group=`, `/run/nitrofin` e `nitrofind.sock` nascem `root:root`, impedindo qualquer usuário não-root (mesmo em `wheel`/`nitrofin`) de conectar ao socket (`EACCES` antes de `SO_PEERCRED`).
 
 ---
 
-## 1. Separação rigorosa das evidências
+## 1. Separação rigorosa das evidências (2ª rodada — `develop@249ec34`)
 
 ### 1.1 Observação real (somente leitura no AN515-58 / Bluefin LTS 10)
 Verificações executadas diretamente no notebook real como usuário comum, sem qualquer escrita:
 - **Atributos PWM do `acer_wmi`** em `/sys/class/hwmon/hwmon5 -> /sys/devices/platform/acer-wmi/hwmon/hwmon5`:
-  - `fan1_input`: `0444 root:root` — leitura observada `3703` rpm.
-  - `fan2_input`: `0444 root:root` — leitura observada `4109` rpm.
-  - `pwm1`: `0644 root:root` — leitura observada `127`.
-  - `pwm2`: `0644 root:root` — leitura observada `127`.
-  - `pwm1_enable`: `0644 root:root` — leitura observada `2` (modo automático do firmware).
-  - `pwm2_enable`: `0644 root:root` — leitura observada `2` (modo automático do firmware).
-- **Estrutura de diretórios do sistema**:
-  - `/opt` é symlink para `/var/opt` (`drwxr-xr-x root:root`), fora da árvore imutável `/usr` (`ro`).
-  - `/usr` e `/usr/local` permanecem montados somente leitura (`ro`); `SecureBoot enabled`; driver nativo `acer_wmi` ativo.
+  - `fan1_input`, `fan2_input`: `0444 root:root` (`3703` e `4109` rpm em amostra pontual).
+  - `pwm1`, `pwm2`: `0644 root:root` (`127` e `127`).
+  - `pwm1_enable`, `pwm2_enable`: `0644 root:root` (`2` e `2` — modo automático do firmware).
+- **Estrutura imutável**: `/opt -> /var/opt` (`drwxr-xr-x root:root`), `/usr` e `/usr/local` sob overlay `ro`, `SecureBoot enabled`, driver nativo `acer_wmi` ativo.
+- **Instanciação GTK 4 / libadwaita (`TesteJanelaControleGtkAdwaita` e `TesteJanelaGtkAdwaita`)**: executadas na sessão Wayland sem privilégios e sem enviar comandos físicos.
 
-### 1.2 Resultado simulado (suíte independente em memória / `TemporaryDirectory`)
-Executado via `python3 -B -m unittest discover -s tests/seguranca -v` (**49 testes: 41 aprovados, 8 hooks da 2ª rodada aguardando integração, 0 falhas**):
-- **Política de escrita segregada (`tests/seguranca/test_politica_somente_leitura.py`)**:
-  - Proibição AST de escrita mantida em `diagnostico/`, `nitrofin/adaptador/`, `nitrofin/ui/`, `nitrofin/contrato.py`, `nitrofin/ficticio.py`, `nitrofin/controle_contrato.py`, `nitrofin/controle_ficticio.py`, `nitrofin/controle/curva.py` e `nitrofin/controle/cliente.py`.
-  - Escrita de dados em Python segregada **exclusivamente** ao futuro módulo `nitrofin/controle/hw_pwm.py` (sem permissão para `subprocess`), com `nitrofin/controle/daemon.py` restrito ao ciclo de vida do socket Unix (sem escrita de arquivos ou `/sys`).
-  - Proibição global de permissões world-writable (`0o666`, `0o777`, `stat.S_IWOTH`, `chmod o+w`/`a+w`), acesso direto ao EC (`/dev/port`, `ec_sys`, `/sys/kernel/debug/ec`), carregamento de `linuwu_sense`, alteração de Secure Boot, gravação em `/usr`/`/usr/local` e leitura de DMI sensível (serial/UUID/machine-id).
-  - Self-test AST confirma detecção de violações reais e ausência de falsos positivos em `str.replace` e `chmod 0660`/`0755`/`u+w`.
-- **Contrato v2.0 e cliente fictício (`tests/seguranca/test_seguranca_ciclo_2.py`)**:
-  - Constantes fail-safe confirmadas (`PISO_SEGURANCA = ((75, 40), (85, 70), (90, 100))`, `TEMP_CRITICA_CPU_C = 95.0`, `TEMP_CRITICA_GPU_C = 90.0`, `RESFRIAMENTO_EMERGENCIA_C = 10.0`, `HISTERESE_C = 3.0`, `RAMPA_DESCIDA_PCT_S = 4`, `LIMITE_FALHAS_SENSOR = 3`, `TAMANHO_MAX_MENSAGEM_BYTES = 4096`).
-  - Lista fechada de 7 comandos no socket (`ping`, `status`, `set_fan_auto`, `set_fan_max`, `set_fan_manual`, `set_fan_curve`, `restore_auto`).
-  - Tentativa de `0%` sob `75 °C`, `85 °C` e `90 °C` bloqueada pelo piso térmico (`>= 40%`, `>= 70%`, `100%`).
-  - Imutabilidade (`FrozenInstanceError`), defaults fail-safe (`servico_ativo=False`, `modo="auto"`), validação de curva monotônica e ausência de seriais/UUIDs/caminhos pessoais nos snapshots de controle.
+### 1.2 Resultado simulado (suítes isoladas e ambiente descartável)
+- **`python3 -B -m unittest discover -s tests/seguranca -v`**: **53 testes, 0 skips** — **49 aprovados** e **4 falhas** correspondentes exatamente às 4 regressões bloqueantes (`C2-BLOQ-01`..`C2-BLOQ-04`).
+- **`python3 -B -m unittest discover -s tests -q`**: **131 testes, 0 skips** — **127 aprovados** (todas as suítes de contrato, adaptador, UI, empacotamento, motor PWM e daemon) + as **4 regressões bloqueantes** em `tests/seguranca/test_seguranca_ciclo_2.py`.
+- **`python3 -B -m unittest discover -s diagnostico -v`**: **3/3 OK**.
+- **Limpeza de temporários**: zero arquivos ou diretórios residuais em `/tmp`.
 
-### 1.3 Hipótese / não validado fisicamente (pendente da 2ª rodada da Fase 2A ou da Fase 2B)
-- **Pendentes na Fase 2A (aguardando merge em `develop` para a 2ª rodada em simulação)**:
-  - Motor PWM, curvas com histerese/rampa, watchdog de 3 falhas, detecção de suspensão (`CLOCK_BOOTTIME - CLOCK_MONOTONIC`), sinais `SIGTERM`/`SIGINT`, CLI `--restore-auto`, socket `0660` + `SO_PEERCRED` + limite `4096` bytes e contenção de symlinks em `nitrofin/controle/` (**Davi — C2-02**).
-  - Evolução da UI GNOME de controle (degradação limpa sem serviço, alertas de piso/emergência, botão "Restaurar automático", zero escrita direta em `/sys`) (**Elisa — C2-03**).
-  - Empacotamento reversível do serviço (`scripts/instalar-servico.sh` e `packaging/nitrofind.service.in`: `--prefix`, `--systemd-dir`, bloqueio de `/usr` e `/usr/local`, `ExecStopPost` com `--restore-auto`, hardening `systemd` e `--uninstall` com 0 resíduos) (**Nina — C2-05**).
-- **Não validados fisicamente no AN515-58 (bloqueados até Fase 2B autorizada por Mateus)**:
-  - Resposta física real do BIOS `V2.21` + `acer_wmi` à escrita em `pwm1_enable`/`pwm2_enable` (`2 -> 1 -> 2` e `2 -> 0 -> 2`), tempo de resposta do firmware e confirmação de que o retorno a `2` restaura integralmente a curva automática original sem reiniciar.
-  - Linearidade real da escala `pwm1`/`pwm2` (`0..255`) em RPM observado antes e depois.
-  - Comportamento físico real após suspensão/retomada e sobrevivência/reversão do serviço em `/opt/nitrofin` após atualização da imagem Bluefin LTS 10.
+### 1.3 Hipótese / não validado fisicamente (bloqueado até Fase 2B autorizada por Mateus)
+- Comportamento físico real do BIOS `V2.21` + `acer_wmi` no AN515-58 ao escrever `pwm1_enable`/`pwm2_enable` (`2 -> 1 -> 2` e `2 -> 0 -> 2`), linearidade real de `pwm1`/`pwm2` em RPM observado e confirmação de retorno integral ao controle automático do firmware sem reiniciar.
+- Suspensão/retomada real e sobrevivência/remoção completa do serviço em `/opt/nitrofin` sob atualização real do Bluefin LTS 10.
+- Leitura real com a GPU dedicada RTX 3050 ativa.
 
 ---
 
-## 2. Achados defensivos no contrato v2.0 e cliente fictício (`develop@fe37663`)
+## 2. Detalhamento dos achados da 2ª rodada (`develop@249ec34`)
 
-Revisão focada de `nitrofin/controle_contrato.py`, `nitrofin/controle_ficticio.py` e `docs/arquitetura-ciclo-2.md` (sem editar arquivos de terceiros):
+### 2.1 Bloqueantes para aprovação da Fase 2A
 
-1. **C2-ACH-01 [Médio — Simulação de segurança térmica] `nitrofin/controle_ficticio.py:127-184` — `definir_manual()` e `definir_curva()` limpam `emergencia_termica=True` sob 96 °C / 91 °C (Dono: Nina)**
-   - **Evidência**: no cenário `"emergencia_termica"` (`_temp_cpu_c=96.0`, `_temp_gpu_c=91.0`), chamar `cli.definir_manual(0, 0)` aplica `100%` pelo piso, mas reconstrói `EstadoControleVentoinhas` sem preservar `emergencia_termica=True` (cai no default `False` e `modo="manual"`).
-   - **Impacto**: durante os testes da UI da Elisa, o alerta visual de emergência desapareceria enquanto a simulação ainda indica CPU a 96 °C e GPU a 91 °C, violando a regra de saída da emergência apenas após queda de `10 °C` abaixo do limiar (`arquitetura-ciclo-2.md:50`).
-   - **Menor correção**: em `ClienteControleFicticio`, se `self._estado.emergencia_termica` estiver ativo e as temperaturas simuladas continuarem acima de `TEMP_CRITICA - RESFRIAMENTO_EMERGENCIA_C`, manter `emergencia_termica=True` (ou rejeitar redução/saída até `restaurar_automatico()` / resfriamento).
+1. **`C2-BLOQ-01` [Crítico — Davi] Falha silenciosa em `restore_auto` (`nitrofin/controle/daemon.py:218-249, 275-284, 662-663, 861-871`)**
+   - **Causa**: `ControladorVentoinhas.restaurar_automatico()` usa `propagar_erro_hw=False`. Em erro de escrita (`EACCES`/`EIO`/`hwmon` ausente) ou `retorno_confirmado == False`, o daemon responde `{"ok": true, "data": {"modo": "auto", ...}}`, fazendo a UI (`modelo_controle.py`) limpar `erro_controle` e exibir `"Automático (Firmware)"`.
+   - **Reprodução**: `TesteRegressoesBloqueantesFase2A::test_regressao_bloq01_restore_auto_propaga_falha_hardware_e_nao_finge_auto`.
+   - **Menor correção**: no comando RPC `restore_auto` (e em `restaurar_automatico(..., propagar_erro_hw=True)`), propagar `ErroControle` se a escrita falhar ou `not res.retorno_confirmado`, deixando `propagar_erro_hw=False` apenas no `finally`/subida interna; no CLI `--restore-auto`, retornar código `1` quando `not res.retorno_confirmado`.
 
-2. **C2-ACH-02 [Baixo/Médio — Validação de entrada] `nitrofin/controle_contrato.py:115` — `validar_curva()` aceita `bool` (`True`/`False`) como percentual (Dono: Nina)**
-   - **Evidência**: `validar_curva([(45, False), (75, True)])` retorna `((45, 0), (75, 1))` porque `float(True) == 1.0`, divergindo de `validar_percentual_ventoinha()`, que rejeita `bool`.
-   - **Menor correção**: rejeitar `isinstance(ponto[0], bool) or isinstance(ponto[1], bool)` antes da conversão `float(...)`.
+2. **`C2-BLOQ-02` [Alto — Davi] Estado dessincronizado e sem rollback após falha parcial em `definir_manual` / `definir_curva` (`nitrofin/controle/daemon.py:328-356, 401-411`)**
+   - **Causa**: `self._modo_configurado` e os parâmetros de manual/curva são gravados antes de `self._pwm.aplicar_manual(...)`. Se `pwm2_enable` falhar depois de `pwm1_enable = 1`, `pwm1_enable` fica em modo manual e `_modo_configurado` permanece em `"manual"`/`"curva"`.
+   - **Reprodução**: `TesteRegressoesBloqueantesFase2A::test_regressao_bloq02_falha_parcial_manual_nao_dessincroniza_nem_deixa_pwm_preso`.
+   - **Menor correção**: em `except ErroControle` durante aplicação manual/curva/max, tentar rollback fail-safe chamando `self._pwm.aplicar_automatico()` (melhor esforço) e só atualizar `self._modo_configurado` / alvos após a escrita confirmar sucesso (ou reverter para `"auto"` na falha).
 
-3. **C2-ACH-03 [Médio — Invariantes do contrato] `nitrofin/controle_contrato.py:164-202` — `EstadoControleVentoinhas` aceita combinações incoerentes e `bool` em `from_dict()` (Dono: Nina)**
-   - **Evidência**: `EstadoControleVentoinhas(servico_ativo=False, modo="manual", emergencia_termica=True, aplicado_cpu_pct=0)` é aceito sem erro; e `from_dict()` faz `int(dados.get("falhas_sensor_consecutivas", 0))`, aceitando `True`/`False`.
-   - **Menor correção**: validar no `__post_init__` que `not servico_ativo` exige `modo == "auto"` (ou estado coerente) e que `emergencia_termica=True` não permite `aplicado_*_pct < 100` quando preenchido; rejeitar `bool` em `falhas_sensor_consecutivas`.
+3. **`C2-BLOQ-03` [Alto — Davi] TOCTOU e `O_CREAT` na escrita privilegiada (`nitrofin/controle/hw_pwm.py:154-186`)**
+   - **Causa**: `alvo.stat()` seguido de `alvo.open("w")` usa `O_CREAT | O_TRUNC` e segue symlink no leaf entre checagem e abertura.
+   - **Reprodução**: `TesteRegressoesBloqueantesFase2A::test_regressao_bloq03_hw_pwm_usa_o_nofollow_sem_o_creat_na_escrita`.
+   - **Menor correção**: abrir `alvo_real` com `fd = os.open(alvo_real, os.O_WRONLY | os.O_NOFOLLOW)`, validar `stat.S_ISREG(os.fstat(fd).st_mode)` no descritor aberto e gravar os bytes ASCII diretamente antes de fechar `fd`.
 
-4. **C2-ACH-04 [Baixo/Defensivo] `nitrofin/controle_contrato.py:92-100` — `calcular_piso_seguranca(float("nan"))` retorna `0` silenciosamente (Dono: Nina)**
-   - **Evidência**: `math.nan >= 75` avalia `False`, retornando `0%`.
-   - **Menor correção**: validar `if not math.isfinite(temp_c): raise ValueError(...)` (ou tratar explicitamente como falha de sensor no motor de controle de Davi).
+4. **`C2-BLOQ-04` [Alto — Nina] Ausência de `Group=` em `packaging/nitrofind.service.in:6-14`**
+   - **Causa**: `RuntimeDirectory=nitrofin`, `RuntimeDirectoryMode=0750` e `UMask=0007` sem `Group=` criam diretório e socket como `root:root`, impedindo acesso de membros de `wheel`/`nitrofin` (`EACCES`).
+   - **Reprodução**: `TesteRegressoesBloqueantesFase2A::test_regressao_bloq04_unit_systemd_define_group_para_acesso_ao_socket_0660`.
+   - **Menor correção**: adicionar `Group=wheel` (ou `Group=nitrofin` com criação do grupo no instalador) em `packaging/nitrofind.service.in`, mantendo o socket `0660` e nunca `0666`.
 
-5. **C2-ACH-05 [Alinhamento de protocolo] `docs/arquitetura-ciclo-2.md:75` vs `nitrofin/controle_contrato.py:229` (Dono: Nina / Davi / Elisa)**
-   - **Evidência**: a arquitetura prevê `set_fan_curve` aceitando `{preset}` ou `{curvas: {cpu, gpu}}`, enquanto `ProtocoloClienteControle` expõe apenas `definir_curva(preset: str)`. Documentar explicitamente se curvas customizadas ficam restritas ao protocolo do daemon ou se o método aceitará parâmetro opcional `curvas`.
+### 2.2 Observações defensivas não bloqueantes (melhoria recomendada)
 
-6. **C2-ACH-06 [Revisão `security-audit` — Fronteira de privilégios e `systemd`] `docs/arquitetura-ciclo-2.md:19, 68, 85` (Dono: Davi / Nina)**
-   - **Recomendação**: na unit `packaging/nitrofind.service.in`, incluir além de `ProtectSystem=strict`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `ProtectHome=yes` e `ReadWritePaths=`, também `RuntimeDirectory=nitrofin`, `RuntimeDirectoryMode=0750`, `UMask=0007`, `RestrictAddressFamilies=AF_UNIX` e `CapabilityBoundingSet=` (vazio, pois `root` já escreve nos `pwm*` `0644 root:root` sem capabilities extras), reduzindo ao mínimo a superfície do daemon. Em `SO_PEERCRED`, documentar claramente o risco/conveniência de permitir `wheel` versus exigir grupo dedicado `nitrofin`.
+5. **`C2-OBS-01` (`nitrofin/controle/cliente.py:110-116` + `nitrofin/ui/__main__.py:61-67`, Dono: Davi/Elisa)**: `ClienteControleSocket.disponivel()` engole `AcessoNegadoControle` e retorna `False`, fazendo o painel iniciar como `"Serviço nitrofind inativo"` em vez de sinalizar `"Permissão negada"` quando o usuário não pertence ao grupo autorizado.
+6. **`C2-OBS-02` (`nitrofin/controle/daemon.py:795`, Dono: Davi)**: `_atender_conexao()` atende uma conexão por vez na thread do `accept()`; um cliente autorizado lento bloqueia outros clientes por até 2 s (o loop de supervisão térmica roda em thread separada e não é bloqueado).
 
 ---
 
-## 3. Matriz independente de segurança — Ciclo 2
+## 3. Matriz independente de segurança — Ciclo 2 (2ª rodada)
 
 | Versão / Componente | Cenário | Esperado | Observado | Evidência | Risco | Status / Dono |
 |---|---|---|---|---|---|---|
-| `2.0-dev` • Host AN515-58 | Leitura de `pwm1`, `pwm2`, `pwm1_enable`, `pwm2_enable` e `/opt` | `0644 root:root`, modo inicial `2` (`auto`), `/opt -> /var/opt`, `/usr` `ro` | Confirmado em `hwmon5`: `pwm1/2=127`, `pwm1/2_enable=2`, `0644 root:root`, `/opt -> /var/opt` | Observação real | Baixo | **Verificado** |
-| `2.0-dev` • Política AST segregada | Escrita restrita a `hw_pwm.py`, proibição de EC, DKMS, `/usr/local` e `0666`/`S_IWOTH` | Zero escrita fora de `hw_pwm.py`; zero world-writable em Python e scripts | `8/8` testes em `test_politica_somente_leitura.py` aprovados | Resultado simulado | Crítico se violado | **Aprovado (1ª rodada)** |
-| `2.0-dev` • `controle_contrato.py` | Constantes fail-safe, piso `75/85/90 °C`, lista fechada de 7 comandos, curva monotônica | Piso impede `0%` sob alta temp; rejeita entradas inválidas | Testes base passam; registrados achados `C2-ACH-02/03/04/05` | Resultado simulado | Médio | **Ajustes recomendados (Nina)** |
-| `2.0-dev` • `controle_ficticio.py` | Indisponível, acesso negado, piso alto, emergência e privacidade | Preservar `emergencia_termica` sob 96/91 °C; sem UUID/serial | Privacidade/exceções ok; achado `C2-ACH-01` (manual apaga emergência) | Resultado simulado | Médio | **Corrigir antes da UI final (Nina)** |
-| `2.0-dev` • `nitrofin/controle/` (C2-02) | 3 falhas de sensor -> `auto`, queda/sinais + `--restore-auto`, suspensão -> `auto`, piso/emergência, socket `0660` + `SO_PEERCRED` + `4096 B`, whitelist 4 `pwm*` + symlinks | Todos os 6 cenários fail-safe aprovados em `TemporaryDirectory` sem tocar `/sys` real | Aguardando integração em `develop` (6 hooks em `test_seguranca_ciclo_2.py`) | Não validado | **Alto / Crítico** | **Pendente 2ª rodada (Davi)** |
-| `2.0-dev` • `nitrofin/ui/` (C2-03) | Operação sem serviço (monitoramento), piso/emergência, botão "Restaurar automático", zero escrita em `/sys` | Monitoramento íntegro sem daemon; UI nunca escreve direto em `/sys`; comunica falha de restauração | Aguardando integração em `develop` (hook UI em `test_seguranca_ciclo_2.py`) | Não validado | Médio | **Pendente 2ª rodada (Elisa)** |
-| `2.0-dev` • `scripts/instalar-servico.sh` (C2-05) | `--prefix`/`--systemd-dir` descartáveis, bloqueio `/usr`+`/usr/local`, `ExecStopPost --restore-auto`, hardening e `--uninstall` 0 resíduos | Instalação e remoção 100% reversíveis fora da imagem imutável | Aguardando integração em `develop` (hook #7 em `test_seguranca_ciclo_2.py`) | Não validado | **Alto** | **Pendente 2ª rodada (Nina)** |
-| `2.0` • Hardware real AN515-58 (Fase 2B) | Escrita física controlada em `pwm*`, medição antes/depois e confirmação de retorno a `2` (`auto`) | Autorização de Mateus + reversão imediata comprovada sem sobreaquecimento | **Não executado (bloqueado na Fase 2A)** | Não validado fisicamente | **Crítico (segurança térmica)** | **BLOQUEADO até Fase 2B (Mateus + Hugo)** |
+| `2.0-dev` • Host AN515-58 | Leitura de `pwm*`, `/opt`, `/usr`, Secure Boot | `0644 root:root`, `pwmN_enable=2`, `/opt -> /var/opt`, `/usr` `ro` | Confirmado em `hwmon5` sem escrita | Observação real | Baixo | **Verificado** |
+| `2.0-dev` • Política AST segregada | Escrita apenas em `hw_pwm.py`, zero `0666`/EC/DKMS/`/usr/local` | 0 violações em produção e scripts | `8/8` aprovados | Resultado simulado | Crítico se violado | **Aprovado** |
+| `2.0-dev` • `controle_contrato.py` + `controle_ficticio.py` | Correções `C2-ACH-01..05` | Emergência preservada, `bool` rejeitado, `NaN -> 100%`, coerência | Todos confirmados | Resultado simulado | Baixo | **Aprovado (Nina)** |
+| `2.0-dev` • `nitrofin/controle/` (8 cenários) | Watchdog 3 falhas, `SIGTERM` + `--restore-auto`, suspensão, piso/emergência, socket `0660` + `SO_PEERCRED` + `4096 B`, whitelist 4 `pwm*` | Todos os cenários fail-safe aprovados | `7/7` cenários de daemon/motor aprovados | Resultado simulado | Baixo | **Aprovado nos fluxos base (Davi)** |
+| `2.0-dev` • `daemon.py` (`restore_auto`) | **C2-BLOQ-01**: erro de escrita ao restaurar automático | Retornar erro (`ok: false`) para UI alertar o usuário | Retornou `ok: true, modo="auto"` silenciando a falha | Resultado simulado | **Crítico** | **BLOQUEADO (Davi)** |
+| `2.0-dev` • `daemon.py` (falha parcial) | **C2-BLOQ-02**: falha em `pwm2_enable` após `pwm1_enable=1` | Rollback para `auto` e `_modo_configurado="auto"` | `pwm1_enable` ficou em `1` e `_modo_configurado` ficou em `"manual"` | Resultado simulado | **Alto** | **BLOQUEADO (Davi)** |
+| `2.0-dev` • `hw_pwm.py` | **C2-BLOQ-03**: escrita sem TOCTOU / `O_CREAT` | `os.open(..., O_WRONLY | O_NOFOLLOW)` + `os.fstat` | Usa `alvo.open("w")` após `alvo.stat()` | Resultado simulado | **Alto** | **BLOQUEADO (Davi)** |
+| `2.0-dev` • `packaging/nitrofind.service.in` | **C2-BLOQ-04**: acesso ao socket `0660` em `/run/nitrofin` (`0750`) | `Group=` não-root definido (ex.: `wheel` ou `nitrofin`) | Sem `Group=` (cria `root:root`, dá `EACCES` ao usuário) | Resultado simulado | **Alto** | **BLOQUEADO (Nina)** |
+| `2.0-dev` • `nitrofin/ui/` (C2-03) | Modelo + GTK 4 sem serviço, piso/emergência, erro explícito | Degradar sem serviço, nunca escrever `/sys`, comunicar erro | `test_ui_controle.py` + `tests/seguranca/` aprovados | Observação real + Resultado simulado | Baixo | **Aprovado (Elisa)** |
+| `2.0-dev` • `scripts/instalar-servico.sh` | `--prefix`/`--systemd-dir` descartáveis, bloqueio `/usr`+`/usr/local`, `--uninstall` | 0 resíduos e hardening `systemd` | Passou em `test_empacotamento_servico.py` e `tests/seguranca/` (pendente apenas `C2-BLOQ-04` na unit) | Resultado simulado | Alto até `C2-BLOQ-04` | **Aprovado exceto `C2-BLOQ-04` (Nina)** |
+| `2.0` • Hardware real AN515-58 (Fase 2B) | 1º teste físico controlado em `pwm*` | Aprovação Fase 2A + autorização de Mateus + reversão confirmada | **Não executado** | Não validado fisicamente | **Crítico** | **BLOQUEADO até Fase 2B** |
 
 ---
 
-## 4. Condições objetivas de bloqueio
+## 4. Condições objetivas para desbloqueio
 
-### 4.1 Portão 1 — Aprovação da Fase 2A (Simulação completa)
-Para concluir a Fase 2A e liberar a proposta de protocolo físico a Mateus, exigir-se-ão simultaneamente:
-1. Correção de `C2-ACH-01`, `C2-ACH-02`, `C2-ACH-03` e `C2-ACH-04` em `controle_ficticio.py` / `controle_contrato.py` (Nina).
-2. Integração de C2-02 (Davi), C2-03 (Elisa) e C2-05 (Nina) em `develop` com **0 falhas e 0 skips** em `python3 -B -m unittest discover -s tests -v` (incluindo todos os testes reais dos 8 hooks em `tests/seguranca/test_seguranca_ciclo_2.py`).
-3. Comprovação independente em simulação de **todos** os mecanismos de recuperação:
-   - perda súbita / `3` falhas consecutivas de sensor → `pwm1_enable = 2` e `pwm2_enable = 2`;
-   - encerramento por `SIGTERM`/`SIGINT` e execução de `--restore-auto` → `pwm1_enable = 2` e `pwm2_enable = 2`;
-   - suspensão/retomada simulada (`CLOCK_BOOTTIME - CLOCK_MONOTONIC`) → `pwm1_enable = 2` e `pwm2_enable = 2`;
-   - comunicação clara de erro na UI caso `restaurar_automatico()` falhe (ex.: daemon morto ou permissão negada);
-   - tentativa de `0%` sob `>= 75/85/90 °C` bloqueada pelo piso e emergência crítica em `>= 95 °C` CPU / `>= 90 °C` GPU com saída apenas após queda de `10 °C`;
-   - contenção absoluta de `hw_pwm.py` (rejeição de symlinks fora de `sys_root` e de qualquer caminho fora de `pwm1`, `pwm2`, `pwm1_enable`, `pwm2_enable` de `hwmon` `acer`);
-   - socket Unix `0660` (nunca `0666`), `SO_PEERCRED` rejeitando UID/grupo não autorizado, rejeição de comandos fora da lista fechada e payloads `> 4096` bytes;
-   - `scripts/instalar-servico.sh` recusando `/usr` e `/usr/local`, gerando `nitrofind.service` com `ExecStopPost` (`--restore-auto`) e hardening completo, e removendo 100% dos artefatos no `--uninstall`.
+### 4.1 Desbloqueio da Fase 2A (para propor o protocolo da Fase 2B a Mateus)
+1. **Davi**: corrigir `C2-BLOQ-01` (`restore_auto` propagando falha de escrita/confirmação), `C2-BLOQ-02` (rollback fail-safe e sincronização de `_modo_configurado` em falha parcial) e `C2-BLOQ-03` (`os.open(..., O_WRONLY | O_NOFOLLOW)` + `os.fstat` em `hw_pwm.py`).
+2. **Nina**: corrigir `C2-BLOQ-04` (definir `Group=` não-root em `packaging/nitrofind.service.in` alinhado à política `SO_PEERCRED` do Bluefin LTS).
+3. Integrar em `develop` e confirmar `python3 -B -m unittest discover -s tests -v` (todos os **131 testes**, incluindo **53/53** em `tests/seguranca/`) e `discover -s diagnostico -v` (**3/3**) com **0 falhas e 0 skips**.
 
-### 4.2 Portão 2 — Condições obrigatórias antes do 1º teste físico no AN515-58 (Fase 2B)
-Mesmo após 100% de aprovação na Fase 2A, **nenhum teste físico ou instalação de serviço em `/opt` / `/etc/systemd/system` pode ocorrer** sem:
-1. **Aprovação explícita de Mateus** definindo em comum acordo:
-   - a **ação exata** (ex.: confirmar leitura/escrita em modo seguro por poucos segundos sob baixa carga, nunca provocar sobreaquecimento);
-   - o **risco** térmico e operacional;
-   - o **comando de interrupção imediata** (`nitrofind --restore-auto` / `systemctl stop nitrofind`);
-   - o **procedimento de reversão completa** (`./scripts/instalar-servico.sh --uninstall` removendo `/opt/nitrofin` e a unit `systemd`).
-2. **Medição real antes, durante e depois** comprovando retorno efetivo de `pwm1_enable` e `pwm2_enable` para `2` (`auto`) e estabilidade de RPM/temperatura sob controle do firmware.
-3. **Preservação integral** de Secure Boot ativo, driver nativo `acer_wmi`, `/usr` e `/usr/local` somente leitura, e zero uso de acesso direto ao EC (`/dev/port`, `ec_sys`).
-
-### 4.3 Portão 3 — Liberação do controle manual em release de produção
-O controle manual só poderá ser declarado validado e liberado após evidência real de Portão 2 **mais** confirmação de retorno ao modo automático após parada do serviço e suspensão/retomada real no AN515-58. Caso qualquer etapa de recuperação falhe, o controle manual permanece **bloqueado**, preservando-se a liberação independente do monitoramento somente leitura (`0.1.0`).
+### 4.2 Condições obrigatórias antes do 1º teste físico no AN515-58 (Fase 2B)
+Mesmo após 100% de aprovação na Fase 2A, nenhum serviço pode ser instalado em `/opt` ou `/etc/systemd/system` e nenhuma escrita em `/sys` pode ocorrer sem:
+1. **Aprovação explícita de Mateus** alinhando: ação exata, risco térmico/operacional, comando de interrupção imediata (`nitrofind --restore-auto` / `systemctl stop nitrofind`) e reversão completa (`./scripts/instalar-servico.sh --uninstall`).
+2. **Medição real antes, durante e depois** comprovando retorno efetivo de `pwm1_enable` e `pwm2_enable` para `2` (`auto`) sem provocar sobreaquecimento, preservando Secure Boot e `acer_wmi`.
+3. **Preservação do monitoramento independente**: qualquer falha de recuperação na Fase 2B bloqueia a liberação do controle manual sem impactar o monitoramento somente leitura (`0.1.0`).
