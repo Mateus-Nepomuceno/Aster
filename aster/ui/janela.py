@@ -693,16 +693,12 @@ class JanelaAster(Adw.ApplicationWindow):
         conteudo.append(colunas)
         conteudo.append(detalhes)
 
-        # Ordem compacta do painel original: serviço, perfis, última resposta,
-        # badges, resumo das leituras e, depois, avisos condicionais.
+        # Manter aqui apenas fontes e estado contextual, sem badges ou amostras.
         for widget in (
             self.linha_status_ventoinhas,
             self.fonte_acer,
             self.fonte_sistema,
             self.linha_evento_controle,
-            self.faixa_badges,
-            self.faixa_badges_controle,
-            self.resumo_historico,
         ):
             if widget is not None:
                 self.detalhes_leitura.add(widget)
