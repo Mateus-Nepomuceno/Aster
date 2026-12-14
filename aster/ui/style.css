@@ -116,8 +116,14 @@ preferencesgroup > label.title,
 }
 
 .aster-temperature-panel {
-  background-image: url("assets/temperaturas.svg");
-  background-size: cover;
+  background-image:
+    linear-gradient(transparent 66%, alpha(#5036bd, 0.67) 82%, transparent),
+    linear-gradient(alpha(#5036bd, 0.28), alpha(#5036bd, 0.28)),
+    radial-gradient(ellipse 16% 35% at 19% 55%, #5036bd 12%, transparent),
+    radial-gradient(ellipse 16% 35% at 50% 55%, #5036bd 12%, transparent),
+    radial-gradient(ellipse 16% 35% at 81% 55%, #5036bd 12%, transparent),
+    url("assets/temperaturas.svg");
+  background-size: 100% 100%;
   padding: 0.65em;
   border: 1px solid #715dc9;
   border-radius: 1.15em;
@@ -127,7 +133,9 @@ preferencesgroup > label.title,
   color: #ffffff;
 }
 
-.aster-temperature-panel .dim-label {
+.aster-temperature-panel .caption,
+.aster-temperature-panel .aster-metric-muted {
+  opacity: 1;
   color: #eeebfa;
 }
 

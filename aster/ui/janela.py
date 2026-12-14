@@ -362,8 +362,10 @@ class JanelaAster(Adw.ApplicationWindow):
         self.caixa_sensores.set_max_children_per_line(3)
         self.caixa_sensores.set_min_children_per_line(1)
         self.caixa_sensores.set_hexpand(True)
-        self.caixa_sensores.set_row_spacing(10)
-        self.caixa_sensores.set_column_spacing(10)
+        self.caixa_sensores.set_valign(Gtk.Align.CENTER)
+        self.caixa_sensores.set_vexpand(True)
+        self.caixa_sensores.set_row_spacing(6)
+        self.caixa_sensores.set_column_spacing(4)
         self.caixa_sensores.set_activate_on_single_click(False)
         leituras.append(self.caixa_sensores)
         self.grupo_sensores.set_child(leituras)
@@ -573,8 +575,8 @@ class JanelaAster(Adw.ApplicationWindow):
         # Cada linha compartilha a largura da célula direita e empilha na ordem de leitura.
         colunas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         self.colunas_dashboard = colunas
-        self.coluna_principal = Gtk.Box(spacing=20)
-        self.coluna_secundaria = Gtk.Box(spacing=20)
+        self.coluna_principal = Gtk.Grid(column_homogeneous=True, column_spacing=18, row_spacing=16)
+        self.coluna_secundaria = Gtk.Grid(column_homogeneous=True, column_spacing=18, row_spacing=16)
         cartao_ventoinhas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         cartao_ventoinhas.add_css_class("aster-fan-card")
         cartao_ventoinhas.append(self.grupo_ventoinhas)
@@ -584,33 +586,25 @@ class JanelaAster(Adw.ApplicationWindow):
             (self.coluna_principal, self.grupo_sensores, cartao_ventoinhas),
             (self.coluna_secundaria, self.grupo_historico, self.grupo_perfis),
         )
-        self.larguras = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-        for linha, esquerda, direita in linhas:
-            esquerda.set_hexpand(True)
-            direita.set_hexpand(False)
-            direita.set_size_request(430, -1)
-            self.larguras.add_widget(direita)
-            linha.append(esquerda)
-            linha.append(direita)
-            colunas.append(linha)
-        breakpoint_medio = Adw.Breakpoint.new(
-            Adw.BreakpointCondition.parse("max-width: 1100px")
-        )
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 940px"))
         breakpoint_pequeno = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse("max-width: 600px")
         )
-        for linha, _, direita in linhas:
-            breakpoint_medio.add_setter(direita, "width-request", 355)
+        for linha, esquerda, direita in linhas:
+            linha.attach(esquerda, 0, 0, 5, 1)
+            linha.attach(direita, 5, 0, 3, 1)
+            colunas.append(linha)
+            layout = linha.get_layout_manager()
             for regra in (breakpoint, breakpoint_pequeno):
-                regra.add_setter(linha, "orientation", Gtk.Orientation.VERTICAL)
-                regra.add_setter(direita, "width-request", -1)
-                regra.add_setter(direita, "hexpand", True)
+                regra.add_setter(layout.get_layout_child(esquerda), "column-span", 1)
+                celula = layout.get_layout_child(direita)
+                regra.add_setter(celula, "column", 0)
+                regra.add_setter(celula, "row", 1)
+                regra.add_setter(celula, "column-span", 1)
         breakpoint_pequeno.add_setter(colunas, "spacing", 12)
         breakpoint_pequeno.add_setter(faixa_marca, "orientation", Gtk.Orientation.VERTICAL)
         breakpoint_pequeno.add_setter(espaco_marca, "visible", False)
         breakpoint_pequeno.add_setter(temas, "halign", Gtk.Align.END)
-        self.add_breakpoint(breakpoint_medio)
         self.add_breakpoint(breakpoint)
         self.add_breakpoint(breakpoint_pequeno)
         conteudo.append(colunas)
@@ -1622,13 +1616,9 @@ class JanelaAster(Adw.ApplicationWindow):
             return
 
         for sensor in sensores:
-            cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            cartao.set_size_request(152, -1)
+            cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            cartao.set_size_request(140, -1)
             cartao.set_hexpand(True)
-            cartao.set_margin_top(8)
-            cartao.set_margin_bottom(8)
-            cartao.set_margin_start(8)
-            cartao.set_margin_end(8)
             cartao.add_css_class("aster-metric-card")
             cartao.update_property([Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel])
 
@@ -1638,26 +1628,25 @@ class JanelaAster(Adw.ApplicationWindow):
             rotulo.add_css_class("aster-metric-title")
 
             grafico = Gtk.DrawingArea()
-            grafico.set_content_width(152)
+            grafico.set_content_width(140)
             grafico.set_content_height(138)
             grafico.set_hexpand(True)
             grafico.add_css_class("aster-gauge")
             temp = sensor.temperatura_c if sensor.disponivel else None
-            grafico.set_draw_func(
-                lambda area, contexto, largura, altura, _dados, valor=temp:
-                    self._desenhar_arco(area, contexto, largura, altura, valor)
-            )
+            grafico.set_draw_func(self._desenhar_arco, temp)
             grafico.update_property(
                 [Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel]
             )
             valor = Gtk.Label(label=sensor.valor_texto)
             valor.set_halign(Gtk.Align.CENTER)
             valor.set_valign(Gtk.Align.CENTER)
+            valor.set_margin_top(20)
             valor.set_wrap(True)
             valor.add_css_class(
                 "aster-metric-value" if sensor.disponivel else "aster-metric-muted"
             )
-            valor.add_css_class("aster-gauge-reading")
+            if sensor.disponivel:
+                valor.add_css_class("aster-gauge-reading")
             overlay_gauge = Gtk.Overlay()
             overlay_gauge.set_child(grafico)
             overlay_gauge.add_overlay(valor)
@@ -1666,10 +1655,15 @@ class JanelaAster(Adw.ApplicationWindow):
             cartao.append(rotulo)
 
             detalhe = Gtk.Label(label=sensor.detalhe)
+            detalhe.set_justify(Gtk.Justification.CENTER)
+            detalhe.set_max_width_chars(16)
             detalhe.set_xalign(0.5)
             detalhe.set_wrap(True)
-            detalhe.add_css_class("dim-label")
-            cartao.append(detalhe)
+            detalhe.add_css_class("caption")
+            if not sensor.disponivel:
+                cartao.append(detalhe)
+            else:
+                cartao.set_tooltip_text(sensor.detalhe)
             self.caixa_sensores.append(cartao)
             self.cartoes_sensor.append(cartao)
 
@@ -1677,7 +1671,9 @@ class JanelaAster(Adw.ApplicationWindow):
     def _desenhar_arco(area, contexto, largura: int, altura: int, temperatura: float | None) -> None:
         cx = largura / 2
         cy = min(80.0, altura * 0.58)
-        raio = max(8.0, min(largura * 0.34, cy - 6, altura - cy - 6))
+        # As pontas ficam 40° abaixo do eixo horizontal.
+        limite_inferior = (altura - cy - 8) / math.sin(math.radians(40))
+        raio = max(8.0, min(largura * 0.34, cy - 8, limite_inferior))
         inicio = math.radians(140)
         extensao = math.radians(260)
         contexto.set_line_width(8)
@@ -1785,7 +1781,7 @@ class JanelaAster(Adw.ApplicationWindow):
         if self.area_historico is not None:
             self.area_historico.queue_draw()
 
-    def _desenhar_historico(self, area, contexto, largura: int, altura: int, _dados) -> None:
+    def _desenhar_historico(self, area, contexto, largura: int, altura: int, _dados=None) -> None:
         margem_esquerda, margem_direita = 42.0, 12.0
         margem_topo, margem_base = 12.0, 16.0
         x0, x1 = margem_esquerda, max(margem_esquerda + 1, largura - margem_direita)
@@ -1897,7 +1893,7 @@ class JanelaAster(Adw.ApplicationWindow):
             ])
 
     @staticmethod
-    def _desenhar_rotor(_area, contexto, largura: int, altura: int, _dados) -> None:
+    def _desenhar_rotor(_area, contexto, largura: int, altura: int, _dados=None) -> None:
         cx, cy = largura / 2, altura / 2
         cor = (
             (0.76, 0.71, 1.0, 1.0)
