@@ -268,6 +268,48 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         finally:
             janela.destroy()
 
+    def test_gtk_executa_callbacks_de_desenho_com_dados_registrados(self):
+        from aster.ui.janela import JanelaAster
+
+        # Registrar só depois do desenho. O GTK pode capturar TypeError sem
+        # propagá-lo ao teste quando a assinatura do callback está errada.
+        arcos, rotores, legendas, historico = {}, set(), set(), set()
+
+        class JanelaObservada(JanelaAster):
+            def _desenhar_arco(self, area, cr, largura, altura, *dados):
+                super()._desenhar_arco(area, cr, largura, altura, *dados)
+                arcos[area] = dados[0] if dados else None
+
+            def _desenhar_rotor(self, area, *args):
+                super()._desenhar_rotor(area, *args)
+                rotores.add(area)
+
+            def _desenhar_amostra_legenda(self, area, *args):
+                super()._desenhar_amostra_legenda(area, *args)
+                legendas.add(args[-1])
+
+            def _desenhar_historico(self, area, *args):
+                super()._desenhar_historico(area, *args)
+                historico.add(area)
+
+        janela = JanelaObservada(
+            application=self.app, provedor=ProvedorFicticio("gpu_suspensa"),
+            intervalo_segundos=0, iniciar_servico_ao_abrir=False,
+        )
+        try:
+            self._aguardar_coleta(janela)
+            janela.present()
+            self._aguardar_coleta(
+                janela, lambda j: len(arcos) == 3 and len(rotores) == 2
+                and legendas == {"cpu", "sistema"} and j.area_historico in historico,
+            )
+            self.assertCountEqual(
+                arcos.values(),
+                [s.temperatura_c if s.disponivel else None for s in janela.estado_atual.sensores],
+            )
+        finally:
+            janela.destroy()
+
     def test_medidor_e_historico_renderizam_em_contexto_cairo_isolado(self):
         import cairo
         from aster.ui.janela import JanelaAster
