@@ -267,6 +267,57 @@ sys.stdout.write(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@
 ' "$REPO_ROOT/packaging/asterd.service.in" "$BINDIR"
 }
 
+restaurar_habilitacao_systemd() {
+    local unidade="$1" habilitado="$2" estado
+    estado=$("$SYSTEMCTL_BIN" is-enabled "$unidade" 2>/dev/null) || true
+    case "$habilitado" in
+        enabled)
+            if [ "$estado" != "enabled" ] && ! "$SYSTEMCTL_BIN" enable "$unidade"; then
+                echo "Erro: não foi possível restaurar habilitação de $unidade." >&2
+                return 1
+            fi
+            estado=$("$SYSTEMCTL_BIN" is-enabled "$unidade" 2>/dev/null) || true
+            [ "$estado" = "enabled" ] || { echo "Erro: habilitação de $unidade não foi confirmada ($estado)." >&2; return 1; }
+            ;;
+        disabled)
+            if [ "$estado" != "disabled" ] && ! "$SYSTEMCTL_BIN" disable "$unidade"; then
+                echo "Erro: não foi possível restaurar desabilitação de $unidade." >&2
+                return 1
+            fi
+            estado=$("$SYSTEMCTL_BIN" is-enabled "$unidade" 2>/dev/null) || true
+            [ "$estado" = "disabled" ] || { echo "Erro: desabilitação de $unidade não foi confirmada ($estado)." >&2; return 1; }
+            ;;
+        *)
+            echo "Erro: estado de habilitação desconhecido para $unidade: $habilitado." >&2
+            return 1
+            ;;
+    esac
+}
+
+restaurar_estado_systemd() {
+    local unidade="$1" habilitado="$2" ativo="$3" estado
+    restaurar_habilitacao_systemd "$unidade" "$habilitado" || return 1
+    estado=$("$SYSTEMCTL_BIN" is-active "$unidade" 2>/dev/null) || true
+    if [ "$ativo" = "active" ]; then
+        if [ "$estado" != "active" ] && ! "$SYSTEMCTL_BIN" start "$unidade"; then
+            echo "Erro: não foi possível restaurar execução de $unidade." >&2
+            return 1
+        fi
+        estado=$("$SYSTEMCTL_BIN" is-active "$unidade" 2>/dev/null) || true
+        [ "$estado" = "active" ] || { echo "Erro: execução de $unidade não foi confirmada ($estado)." >&2; return 1; }
+    else
+        if [ "$estado" = "active" ] && ! "$SYSTEMCTL_BIN" stop "$unidade"; then
+            echo "Erro: não foi possível manter $unidade parado." >&2
+            return 1
+        fi
+        estado=$("$SYSTEMCTL_BIN" is-active "$unidade" 2>/dev/null) || true
+        case "$estado" in
+            inactive|failed) ;;
+            *) echo "Erro: estado parado de $unidade não foi confirmado ($estado)." >&2; return 1 ;;
+        esac
+    fi
+}
+
 # Migração suportada somente para a instalação antiga conhecida.
 LEGACY_PREFIX="/var/opt/nitrofin"
 LEGACY_LIBDIR="$LEGACY_PREFIX/lib"
@@ -332,6 +383,15 @@ validar_caminhos_legados() {
     validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1
 }
 
+restaurar_estado_legado() {
+    restaurar_estado_systemd nitrofind.service "$LEGACY_PREV_ENABLED" "$LEGACY_PREV_ACTIVE"
+}
+
+restaurar_estado_aster() {
+    [ -n "${ASTER_PREV_ENABLED:-}" ] || return 0
+    restaurar_estado_systemd asterd.service "$ASTER_PREV_ENABLED" "$ASTER_PREV_ACTIVE"
+}
+
 migrate_legacy_service() {
     [ "$NO_SYSTEMD" -eq 0 ] || return 0
     local encontrados=0 caminho
@@ -346,7 +406,7 @@ migrate_legacy_service() {
         echo "Erro: prefixo legado reutilizado ou instalação antiga contém caminhos inseguros; tudo foi preservado." >&2
         return 1
     fi
-    if [ ! -f "$LEGACY_UNIT_FILE" ] || [ ! -x "$LEGACY_BIN_DAEMON" ] || \
+    if [ ! -f "$LEGACY_UNIT_FILE" ] || [ ! -f "$LEGACY_BIN_DAEMON" ] || [ ! -x "$LEGACY_BIN_DAEMON" ] || \
        [ ! -f "$LEGACY_MANIFEST" ] || [ ! -d "$LEGACY_LIBDIR/nitrofin" ] || \
        [ -e "$LEGACY_UNIT_FILE.d" ] || [ -L "$LEGACY_UNIT_FILE.d" ]; then
         echo "Erro: instalação legada incompleta/customizada; artefatos preservados." >&2
@@ -368,6 +428,16 @@ migrate_legacy_service() {
         return 1
     fi
 
+    LEGACY_PREV_ENABLED=$("$SYSTEMCTL_BIN" is-enabled nitrofind.service 2>/dev/null) || true
+    LEGACY_PREV_ACTIVE=$("$SYSTEMCTL_BIN" is-active nitrofind.service 2>/dev/null) || true
+    case "$LEGACY_PREV_ENABLED" in
+        enabled|disabled) ;;
+        *) echo "Erro: estado de habilitação Nitrofin não reconhecido ($LEGACY_PREV_ENABLED); migração cancelada." >&2; return 1 ;;
+    esac
+    case "$LEGACY_PREV_ACTIVE" in
+        active|inactive|failed) ;;
+        *) echo "Erro: estado ativo Nitrofin não reconhecido ($LEGACY_PREV_ACTIVE); migração cancelada." >&2; return 1 ;;
+    esac
     if ! "$SYSTEMCTL_BIN" stop nitrofind.service; then
         echo "Aviso: systemctl stop retornou falha; estado será conferido." >&2
     fi
@@ -375,17 +445,23 @@ migrate_legacy_service() {
     estado_antigo=$("$SYSTEMCTL_BIN" is-active nitrofind.service 2>/dev/null) || true
     case "$estado_antigo" in
         inactive|failed) ;;
-        *) echo "Erro: unit antiga não está confirmadamente parada ($estado_antigo); arquivos preservados." >&2; return 1 ;;
+        *)
+            restaurar_estado_legado || echo "Erro: não foi possível restaurar o estado ativo/habilitado anterior." >&2
+            echo "Erro: unit antiga não está confirmadamente parada ($estado_antigo); arquivos preservados." >&2
+            return 1
+            ;;
     esac
     if ! validar_caminhos_legados || ! "$LEGACY_BIN_DAEMON" --restore-auto; then
-        echo "Erro: restauração automática antiga não confirmada; artefatos preservados." >&2
+        echo "Erro: restauração automática antiga não confirmada; artefatos preservados e unit mantida parada por segurança." >&2
         return 1
     fi
     if ! "$SYSTEMCTL_BIN" disable nitrofind.service; then
+        restaurar_estado_legado || echo "Erro: não foi possível restaurar o estado anterior da unit Nitrofin." >&2
         echo "Erro: não foi possível desabilitar unit antiga; artefatos preservados." >&2
         return 1
     fi
     if ! validar_caminhos_legados || ! mv -- "$LEGACY_UNIT_FILE" "$LEGACY_UNIT_BACKUP"; then
+        restaurar_estado_legado || echo "Erro: não foi possível restaurar o estado anterior da unit Nitrofin." >&2
         echo "Erro: não foi possível isolar a unit antiga após restaurar auto; artefatos preservados." >&2
         return 1
     fi
@@ -396,8 +472,10 @@ migrate_legacy_service() {
         fi
         if ! "$SYSTEMCTL_BIN" daemon-reload; then
             echo "Erro crítico: daemon-reload falhou também após restaurar a unit Nitrofin; binário e bibliotecas antigos foram preservados." >&2
+            restaurar_habilitacao_systemd nitrofind.service "$LEGACY_PREV_ENABLED" || echo "Erro: estado habilitado anterior da unit Nitrofin também não foi confirmado." >&2
             return 1
         fi
+        restaurar_estado_legado || echo "Erro: a unit antiga foi restaurada, mas o estado ativo/habilitado anterior não pôde ser confirmado." >&2
         echo "Erro: daemon-reload falhou ao isolar unit antiga; ela foi restaurada e os demais artefatos foram preservados." >&2
         return 1
     fi
@@ -415,8 +493,10 @@ migrate_legacy_service() {
         fi
         if ! "$SYSTEMCTL_BIN" daemon-reload; then
             echo "Erro crítico: artefatos legados restaurados, mas systemd não recarregou a unit; verifique nitrofind.service manualmente." >&2
+            restaurar_habilitacao_systemd nitrofind.service "$LEGACY_PREV_ENABLED" || echo "Erro: estado habilitado anterior da unit Nitrofin também não foi confirmado." >&2
             return 1
         fi
+        restaurar_estado_legado || echo "Erro: unit/artefatos Nitrofin restaurados, mas o estado ativo/habilitado anterior não foi confirmado." >&2
         echo "Erro: não foi possível isolar os artefatos legados; unit e arquivos foram restaurados." >&2
         return 1
     fi
@@ -451,7 +531,7 @@ validar_instalacao_aster_existente() {
     fi
     if ! validar_caminhos_instalacao || [ ! -f "$MANIFEST" ] || \
        ! cmp -s "$MANIFEST" <(printf '%s\n' "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR") || \
-       [ ! -x "$BIN_DAEMON" ] || [ ! -f "$UNIT_FILE" ] || [ ! -d "$LIBDIR/aster" ] || \
+       [ ! -f "$BIN_DAEMON" ] || [ ! -x "$BIN_DAEMON" ] || [ ! -f "$UNIT_FILE" ] || [ ! -d "$LIBDIR/aster" ] || \
        ! validar_arvore_sem_symlinks "$LIBDIR/aster" "bibliotecas Aster" "$EXIGIR_ROOT" || \
        ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster); then
         echo "Erro: instalação Aster existente incompleta ou divergente; arquivos preservados." >&2
@@ -517,6 +597,24 @@ limpar_staging() {
 
 rollback_instalacao() {
     local rc=0
+    if [ "${ASTER_START_ATTEMPTED:-0}" -eq 1 ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        local estado_novo
+        estado_novo=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+        if [ "$estado_novo" = "active" ]; then
+            if ! "$SYSTEMCTL_BIN" stop asterd.service; then
+                estado_novo=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+            fi
+            case "$estado_novo" in
+                inactive|failed) ;;
+                *) echo "Erro crítico: atualização falhou, mas asterd não está confirmadamente parado; backups preservados." >&2; return 1 ;;
+            esac
+            if ! "$BIN_DAEMON" --restore-auto; then
+                echo "Erro: retorno ao automático após tentativa de início não confirmado; restauração do estado ativo foi suprimida." >&2
+                ASTER_PREV_ACTIVE="inactive"
+                rc=1
+            fi
+        fi
+    fi
     rollback_um() {
         local final="$1" backup="$2" publicou="$3" backou="$4" tipo="$5"
         if [ "$publicou" -eq 1 ]; then
@@ -541,7 +639,14 @@ rollback_instalacao() {
     rollback_um "$UNIT_FILE" "$BACKUP_UNIT" "${PUBLICOU_UNIT:-0}" "${BACKUPOU_UNIT:-0}" file
     rollback_um "$MANIFEST" "$BACKUP_MANIFEST" "${PUBLICOU_MANIFESTO:-0}" "${BACKUPOU_MANIFESTO:-0}" file
     if [ "$NO_SYSTEMD" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
-        "$SYSTEMCTL_BIN" daemon-reload || rc=1
+        if ! "$SYSTEMCTL_BIN" daemon-reload; then
+            rc=1
+            if [ -n "${ASTER_PREV_ENABLED:-}" ]; then
+                restaurar_habilitacao_systemd asterd.service "$ASTER_PREV_ENABLED" || rc=1
+            fi
+        elif [ -n "${ASTER_PREV_ENABLED:-}" ]; then
+            restaurar_estado_aster || rc=1
+        fi
     fi
     return "$rc"
 }
@@ -554,6 +659,28 @@ publicar_artefatos() {
     PUBLICOU_PACOTE=0 PUBLICOU_DAEMON=0 PUBLICOU_UNIT=0 PUBLICOU_MANIFESTO=0
     BACKUPOU_PACOTE=0 BACKUPOU_DAEMON=0 BACKUPOU_UNIT=0 BACKUPOU_MANIFESTO=0
     if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        ASTER_PREV_ENABLED=$("$SYSTEMCTL_BIN" is-enabled asterd.service 2>/dev/null) || true
+        ASTER_PREV_ACTIVE=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+        case "$ASTER_PREV_ENABLED" in
+            enabled|disabled) ;;
+            *) echo "Erro: estado de habilitação Aster não reconhecido ($ASTER_PREV_ENABLED); atualização cancelada." >&2; return 1 ;;
+        esac
+        case "$ASTER_PREV_ACTIVE" in
+            active|inactive|failed) ;;
+            *) echo "Erro: estado ativo Aster não reconhecido ($ASTER_PREV_ACTIVE); atualização cancelada." >&2; return 1 ;;
+        esac
+        if [ "$ASTER_PREV_ACTIVE" = "active" ] && { [ -e "$LEGACY_UNIT_FILE" ] || [ -L "$LEGACY_UNIT_FILE" ]; }; then
+            local estado_legacy_antes
+            estado_legacy_antes=$("$SYSTEMCTL_BIN" is-active nitrofind.service 2>/dev/null) || true
+            case "$estado_legacy_antes" in
+                inactive|failed) ;;
+                active)
+                    echo "Erro: asterd e nitrofind.service estão ambos ativos; atualização cancelada sem alterar o estado." >&2
+                    return 1
+                    ;;
+                *) echo "Erro: estado de nitrofind.service não foi confirmado ($estado_legacy_antes); atualização cancelada." >&2; return 1 ;;
+            esac
+        fi
         if ! "$SYSTEMCTL_BIN" stop asterd.service; then
             echo "Aviso: systemctl stop asterd.service retornou falha; estado será conferido." >&2
         fi
@@ -561,7 +688,11 @@ publicar_artefatos() {
         estado_aster=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
         case "$estado_aster" in
             inactive|failed) ;;
-            *) echo "Erro: serviço Aster não está confirmadamente parado ($estado_aster); atualização cancelada." >&2; return 1 ;;
+            *)
+                restaurar_estado_aster || echo "Erro: estado Aster anterior não pôde ser restaurado." >&2
+                echo "Erro: serviço Aster não está confirmadamente parado ($estado_aster); atualização cancelada." >&2
+                return 1
+                ;;
         esac
         if ! "$BIN_DAEMON" --restore-auto; then
             echo "Erro: retorno ao automático não confirmado; atualização cancelada e versão anterior preservada." >&2
@@ -608,6 +739,16 @@ publicar_artefatos() {
             rollback_instalacao || echo "Erro crítico: rollback/daemon-reload falhou; backups preservados para recuperação manual." >&2
             return 1
         fi
+    fi
+    if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        # --update conserva explicitamente habilitação e atividade anteriores.
+        ASTER_START_ATTEMPTED=1
+        if ! restaurar_estado_aster; then
+            echo "Erro: atualização publicada, mas o estado anterior do serviço não foi restaurado; iniciando rollback." >&2
+            rollback_instalacao || echo "Erro crítico: rollback/estado anterior incompleto; backups preservados." >&2
+            return 1
+        fi
+        ASTER_START_ATTEMPTED=0
     fi
     if ! rm -rf -- "$BACKUP_PACKAGE" || \
        ! rm -f -- "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST"; then
