@@ -10,15 +10,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from nitrofin.adaptador import (
+from aster.adaptador import (
     DadosDBusPowerProfiles,
     LeitorTuneD,
     ProvedorAcerLinux,
     ResultadoComando,
     ler_ventoinhas,
 )
-from nitrofin.adaptador.sysfs import ResultadoLeituraArquivo
-from nitrofin.contrato import ProvedorLeitura
+from aster.adaptador.sysfs import ResultadoLeituraArquivo
+from aster.contrato import ProvedorLeitura
 
 
 def _leitor_energia_simulado(
@@ -265,7 +265,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
             pwm1_enable=2,
             pwm2_enable=2,
         )
-        real_ler = __import__("nitrofin.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
+        real_ler = __import__("aster.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
 
         def fake_ler(caminho: Path, **kwargs: object) -> ResultadoLeituraArquivo:
             if caminho.name == "pwm2_enable":
@@ -277,7 +277,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
                 )
             return real_ler(caminho, **kwargs)
 
-        with patch("nitrofin.adaptador.sysfs.ler_arquivo_sysfs", side_effect=fake_ler):
+        with patch("aster.adaptador.sysfs.ler_arquivo_sysfs", side_effect=fake_ler):
             fans = {v.chave: v for v in ler_ventoinhas(self.sys_root)}
 
         self.assertEqual(fans["cpu"].modo_firmware, "auto")
@@ -400,7 +400,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
             fan1_input=3000,
             fan2_input=3200,
         )
-        real_ler = __import__("nitrofin.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
+        real_ler = __import__("aster.adaptador.sysfs", fromlist=["ler_arquivo_sysfs"]).ler_arquivo_sysfs
 
         def fake_ler(caminho: Path, **kwargs: object) -> ResultadoLeituraArquivo:
             if caminho.name in ("temp1_input", "fan1_input"):
@@ -417,7 +417,7 @@ class TesteAdaptadorAcer(unittest.TestCase):
             leitor_energia=_leitor_energia_simulado(),
             permitir_fallback_cpu=False,
         )
-        with patch("nitrofin.adaptador.sysfs.ler_arquivo_sysfs", side_effect=fake_ler):
+        with patch("aster.adaptador.sysfs.ler_arquivo_sysfs", side_effect=fake_ler):
             snap = provedor.coletar_snapshot()
 
         cpu = next(s for s in snap.sensores if s.chave == "cpu")

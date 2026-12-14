@@ -1,0 +1,178 @@
+/* Aster: acento violeta do design aprovado sobre as superfícies do GNOME. */
+
+.aster-hero {
+  padding: 1.35em 1.5em;
+  border-radius: 1.1em;
+  background-color: #5036bd;
+  color: #f4f5f8;
+}
+
+.aster-hero-title {
+  color: #f4f5f8;
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.75em;
+  font-weight: 700;
+}
+
+.aster-hero-description {
+  color: #eeebfa;
+}
+
+.aster-temperature-panel {
+  padding: 0.55em;
+  border-radius: 1em;
+  background-color: #5036bd;
+}
+
+.aster-temperature-art {
+  opacity: 0.12;
+}
+
+.aster-status-bar {
+  margin-top: 0.15em;
+  margin-bottom: 0.15em;
+}
+
+.aster-pill {
+  padding: 0.3em 0.75em;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 600;
+  border: 1px solid alpha(currentColor, 0.22);
+}
+
+.aster-pill-real {
+  background-color: alpha(@success_bg_color, 0.16);
+  color: @success_color;
+  border-color: alpha(@success_color, 0.35);
+}
+
+.aster-pill-simulado {
+  background-color: alpha(@warning_bg_color, 0.20);
+  color: @warning_color;
+  border-color: alpha(@warning_color, 0.42);
+}
+
+.aster-pill-readonly {
+  background-color: alpha(@accent_bg_color, 0.14);
+  color: @accent_color;
+  border-color: alpha(@accent_color, 0.32);
+}
+
+.aster-pill-muted {
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.78);
+  border-color: alpha(currentColor, 0.18);
+}
+
+.aster-pill-warning {
+  background-color: alpha(@warning_bg_color, 0.18);
+  color: @warning_color;
+  border-color: alpha(@warning_color, 0.40);
+}
+
+.aster-pill-error {
+  background-color: alpha(@error_bg_color, 0.18);
+  color: @error_color;
+  border-color: alpha(@error_color, 0.42);
+}
+
+.aster-metric-card {
+  padding: 0.8em;
+  border: 1px solid alpha(currentColor, 0.14);
+  border-radius: 1em;
+  background-color: @card_bg_color;
+}
+
+.aster-metric-title {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+}
+
+.aster-gauge {
+  color: @accent_color;
+}
+
+.aster-metric-value {
+  font-family: "Manrope", sans-serif;
+  font-size: 1.15em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.aster-metric-muted {
+  font-size: 0.95em;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.aster-metric-warning {
+  color: @warning_color;
+}
+
+.aster-metric-error {
+  color: @error_color;
+}
+
+.aster-callout {
+  padding: 0.8em 0.9em;
+  border-radius: 0.85em;
+  border: 1px solid alpha(currentColor, 0.22);
+}
+
+.aster-callout-warning {
+  background-color: alpha(@warning_bg_color, 0.14);
+  border-color: alpha(@warning_color, 0.40);
+}
+
+.aster-callout-error {
+  background-color: alpha(@error_bg_color, 0.14);
+  border-color: alpha(@error_color, 0.42);
+}
+
+.aster-callout-title {
+  font-weight: 700;
+}
+
+.aster-control-panel {
+  padding: 0.9em;
+  border-radius: 1em;
+  background-color: @card_bg_color;
+  border: 1px solid alpha(currentColor, 0.14);
+}
+
+.aster-slider-value {
+  min-width: 3em;
+  font-family: "Manrope", sans-serif;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.aster-control-actions {
+  margin-top: 0.4em;
+}
+
+.aster-history-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.aster-legend-cpu {
+  color: @accent_color;
+  font-weight: 600;
+}
+
+.aster-legend-system {
+  color: @success_color;
+  font-weight: 600;
+}
+
+.aster-flow-button {
+  min-height: 2.5em;
+}
+
+button:focus-visible,
+scale:focus-visible slider,
+dropdown:focus-visible {
+  outline: 2px solid @accent_color;
+  outline-offset: 2px;
+}

@@ -1,6 +1,6 @@
-"""Interface gráfica GNOME (GTK 4 + libadwaita) do Nitrofin."""
+"""Interface gráfica GNOME (GTK 4 + libadwaita) do Aster."""
 
-from nitrofin.ui.modelo import (
+from aster.ui.modelo import (
     EstadoBateriaUI,
     EstadoEquipamentoUI,
     EstadoPainel,
@@ -10,8 +10,9 @@ from nitrofin.ui.modelo import (
     ItemVentoinhaUI,
     construir_estado_painel,
     marcar_erro_coleta,
+    telemetria_termica_valida,
 )
-from nitrofin.ui.modelo_controle import (
+from aster.ui.modelo_controle import (
     EstadoControleUI,
     construir_estado_controle,
     construir_estado_controle_sem_servico,
@@ -31,5 +32,6 @@ __all__ = [
     "construir_estado_controle_sem_servico",
     "construir_estado_painel",
     "marcar_erro_coleta",
+    "telemetria_termica_valida",
     "marcar_erro_controle",
 ]

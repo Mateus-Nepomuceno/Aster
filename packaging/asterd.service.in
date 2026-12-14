@@ -1,20 +1,20 @@
 [Unit]
-Description=Nitrofin — serviço mínimo de controle seguro de ventoinhas (Acer Nitro AN515-58)
+Description=Aster — serviço mínimo de controle seguro de ventoinhas Acer Nitro AN515-58
 After=multi-user.target
 ConditionPathExists=/sys/devices/platform/acer-wmi
 
 [Service]
 Type=simple
 Group=wheel
-ExecStart=@BINDIR@/nitrofind --socket /run/nitrofin/nitrofind.sock
-ExecStopPost=-@BINDIR@/nitrofind --restore-auto
+ExecStart=@BINDIR@/asterd --socket /run/aster/asterd.sock
+ExecStopPost=@BINDIR@/asterd --restore-auto
 Restart=on-failure
 RestartSec=3
-RuntimeDirectory=nitrofin
+RuntimeDirectory=aster
 RuntimeDirectoryMode=0750
 UMask=0007
 ProtectSystem=strict
-ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin
+ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelModules=yes

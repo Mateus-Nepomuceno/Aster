@@ -1,4 +1,4 @@
-"""Adaptador Linux somente leitura do Nitrofin (sensores Acer e leitura TuneD)."""
+"""Adaptador Linux somente leitura do Aster (sensores Acer e leitura TuneD)."""
 
 from .provedor import ProvedorAcerLinux
 from .sysfs import (

@@ -1,10 +1,11 @@
-"""Motor PWM segregado, curvas de segurança térmica, daemon `nitrofind` e cliente socket."""
+"""Motor PWM segregado, curvas de segurança térmica, daemon `asterd` e cliente socket."""
 
 from .cliente import ClienteControleSocket
 from .curva import AvaliadorCanalCurva, DecisaoTermica, MotorCurvaTermica, interpolar_curva
 from .daemon import (
     GRUPOS_AUTORIZADOS_PADRAO,
     ControladorVentoinhas,
+    ServidorSocketAsterd,
     ServidorSocketNitrofind,
     verificar_peer_autorizado,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "PWM_ENABLE_MANUAL",
     "PWM_ENABLE_MAX",
     "ResultadoEscritaPwm",
+    "ServidorSocketAsterd",
     "ServidorSocketNitrofind",
     "interpolar_curva",
     "percentual_para_pwm",

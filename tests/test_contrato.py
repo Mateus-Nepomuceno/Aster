@@ -2,7 +2,7 @@
 
 import unittest
 
-from nitrofin.contrato import (
+from aster.contrato import (
     EstadoRecursosOpcionais,
     IdentificacaoEquipamento,
     LeituraSensor,
@@ -14,7 +14,7 @@ from nitrofin.contrato import (
     rotulo_perfil_energia,
     rotulo_perfil_termico,
 )
-from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
+from aster.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
 
 
 class TesteContratoEFicticio(unittest.TestCase):

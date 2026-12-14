@@ -8,12 +8,12 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "instalar-usuario.sh"
-APP_ID = "io.github.mateusnepomuceno.Nitrofin"
+APP_ID = "io.github.mateusnepomuceno.Aster"
 
 
 class TesteEmpacotamentoUsuario(unittest.TestCase):
     def setUp(self):
-        self._tmp = TemporaryDirectory(prefix="nitrofin-pkg-test-")
+        self._tmp = TemporaryDirectory(prefix="aster-pkg-test-")
         self.addCleanup(self._tmp.cleanup)
         self.prefix = Path(self._tmp.name) / "prefix"
 
@@ -26,7 +26,7 @@ class TesteEmpacotamentoUsuario(unittest.TestCase):
         )
 
     def test_recusa_prefixo_em_usr_local_e_etc(self):
-        for proibido in ("/usr/local", "/usr", "/etc/nitrofin"):
+        for proibido in ("/usr/local", "/usr", "/etc/aster"):
             res = self._rodar("--prefix", proibido, "--dry-run")
             self.assertNotEqual(res.returncode, 0, f"Deveria recusar {proibido}")
             self.assertIn("prefixo proibido", res.stderr.lower())
@@ -40,12 +40,12 @@ class TesteEmpacotamentoUsuario(unittest.TestCase):
         res_inst = self._rodar("--prefix", str(self.prefix))
         self.assertEqual(res_inst.returncode, 0, res_inst.stderr)
 
-        bin_ui = self.prefix / "bin" / "nitrofin"
-        bin_diag = self.prefix / "bin" / "nitrofin-diag"
+        bin_ui = self.prefix / "bin" / "aster"
+        bin_diag = self.prefix / "bin" / "aster-diag"
         desktop = self.prefix / "share" / "applications" / f"{APP_ID}.desktop"
         icone = self.prefix / "share" / "icons" / "hicolor" / "scalable" / "apps" / f"{APP_ID}.svg"
-        manifesto = self.prefix / "share" / "nitrofin" / "manifest.txt"
-        libdir = self.prefix / "lib" / "nitrofin"
+        manifesto = self.prefix / "share" / "aster" / "manifest.txt"
+        libdir = self.prefix / "lib" / "aster"
 
         for esperado in (bin_ui, bin_diag, desktop, icone, manifesto, libdir):
             self.assertTrue(esperado.exists(), f"Esperava existir: {esperado}")

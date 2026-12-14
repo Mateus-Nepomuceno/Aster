@@ -3,10 +3,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from nitrofin import diagnostico
+from diagnostico.aster import diagnostico
 
 
-class TesteNitrofin(unittest.TestCase):
+class TesteAster(unittest.TestCase):
     def setUp(self):
         area = TemporaryDirectory(dir=Path(__file__).resolve().parent)
         self.addCleanup(area.cleanup)

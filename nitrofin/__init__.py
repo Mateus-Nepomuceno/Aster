@@ -1,5 +1,13 @@
-"""Nitrofin — monitoramento local seguro para Acer Nitro AN515-58 no Bluefin LTS."""
+"""Alias temporário para manter compatibilidade durante a migração para Aster.
 
-__version__ = "0.1.0"
-APP_ID = "io.github.mateusnepomuceno.Nitrofin"
-VERSAO_CONTRATO = "1.0"
+Os submódulos são servidos pelo pacote novo `aster`; código novo deve importar
+`aster` diretamente. A UI antiga permanece byte a byte igual até sua migração.
+"""
+
+from pathlib import Path
+
+from aster import APP_ID, VERSAO_CONTRATO, __version__
+
+__path__ = [str(Path(__file__).resolve().parent.parent / "aster")]
+
+__all__ = ["APP_ID", "VERSAO_CONTRATO", "__version__"]

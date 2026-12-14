@@ -1,4 +1,4 @@
-"""Cliente Unix socket (`ClienteControleSocket`) para comunicação com o `nitrofind`.
+"""Cliente Unix socket (`ClienteControleSocket`) para comunicação com o `asterd`.
 
 Implementa `ProtocoloClienteControle` do contrato v2.0 sem escrever em `/sys`
 nem executar comandos privilegiados.
@@ -36,7 +36,7 @@ class ClienteControleSocket:
         if socket_path is not None:
             self.socket_path = Path(socket_path)
         else:
-            self.socket_path = Path(os.environ.get("NITROFIN_SOCKET") or SOCKET_PADRAO)
+            self.socket_path = Path(os.environ.get("ASTER_SOCKET") or SOCKET_PADRAO)
         self.timeout = float(timeout)
 
     def _enviar(self, cmd: str, args: dict | None = None) -> dict:
@@ -75,27 +75,27 @@ class ClienteControleSocket:
             ) from exc
         except (FileNotFoundError, ConnectionRefusedError, TimeoutError) as exc:
             raise ServicoIndisponivel(
-                f"Serviço nitrofind indisponível em {self.socket_path}."
+                f"Serviço asterd indisponível em {self.socket_path}."
             ) from exc
         except OSError as exc:
             raise ServicoIndisponivel(
-                f"Falha de comunicação com o serviço nitrofind: {exc}"
+                f"Falha de comunicação com o serviço asterd: {exc}"
             ) from exc
 
         if not buffer:
-            raise ServicoIndisponivel("Serviço nitrofind encerrou a conexão sem resposta.")
+            raise ServicoIndisponivel("Serviço asterd encerrou a conexão sem resposta.")
 
         try:
             resposta = json.loads(bytes(buffer).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ErroControle("Resposta inválida recebida do serviço nitrofind.") from exc
+            raise ErroControle("Resposta inválida recebida do serviço asterd.") from exc
 
         if not isinstance(resposta, dict):
-            raise ErroControle("Formato de resposta inesperado do serviço nitrofind.")
+            raise ErroControle("Formato de resposta inesperado do serviço asterd.")
 
         if not resposta.get("ok"):
             codigo = resposta.get("codigo", "")
-            mensagem = str(resposta.get("erro") or "Erro retornado pelo serviço nitrofind.")
+            mensagem = str(resposta.get("erro") or "Erro retornado pelo serviço asterd.")
             if codigo == "acesso_negado":
                 raise AcessoNegadoControle(mensagem)
             if codigo == "comando_invalido":
@@ -104,7 +104,7 @@ class ClienteControleSocket:
 
         data = resposta.get("data")
         if not isinstance(data, dict):
-            raise ErroControle("Campo 'data' ausente na resposta do serviço nitrofind.")
+            raise ErroControle("Campo 'data' ausente na resposta do serviço asterd.")
         return data
 
     def disponivel(self) -> bool:

@@ -1,6 +1,6 @@
 """Cliente fictício em memória para desenvolvimento paralelo da UI de controle.
 
-Simula o serviço `nitrofind` (ativo, indisponível, permissão negada, piso térmico
+Simula o serviço `asterd` (ativo, indisponível, permissão negada, piso térmico
 e emergência) sem abrir sockets nem escrever no sistema real.
 """
 
@@ -71,7 +71,7 @@ class ClienteControleFicticio:
                 servico_ativo=False,
                 origem="simulado",
                 modo="auto",
-                ultimo_evento="Serviço nitrofind não está ativo (somente monitoramento).",
+                ultimo_evento="Serviço asterd não está ativo (somente monitoramento).",
             )
         else:
             self._estado = EstadoControleVentoinhas(
@@ -83,7 +83,7 @@ class ClienteControleFicticio:
 
     def _checar_disponibilidade(self) -> None:
         if self.cenario == "servico_indisponivel":
-            raise ServicoIndisponivel("Serviço nitrofind indisponível na simulação.")
+            raise ServicoIndisponivel("Serviço asterd indisponível na simulação.")
 
     def _checar_permissao(self) -> None:
         self._checar_disponibilidade()

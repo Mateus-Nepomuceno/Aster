@@ -1,10 +1,11 @@
-"""Testes do painel GNOME do Nitrofin (modelo puro e widgets GTK 4 / libadwaita)."""
+"""Testes do painel GNOME Aster (modelo puro e widgets GTK 4 / libadwaita)."""
 
 from __future__ import annotations
 
 import unittest
+import time
 
-from nitrofin.contrato import (
+from aster.contrato import (
     EstadoBateria,
     EstadoEnergiaSistema,
     EstadoPerfilTermico,
@@ -14,9 +15,9 @@ from nitrofin.contrato import (
     LeituraVentoinha,
     SnapshotSistema,
 )
-from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
-from nitrofin.ui.__main__ import criar_parser, resolver_provedor
-from nitrofin.ui.modelo import (
+from aster.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
+from aster.ui.__main__ import criar_parser, resolver_provedor
+from aster.ui.modelo import (
     TEXTO_RECURSO_AUSENTE_CICLO_1,
     TEXTO_SOMENTE_LEITURA,
     construir_estado_painel,
@@ -196,34 +197,45 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         gi.require_version("Adw", "1")
         from gi.repository import Adw, Gtk
 
-        from nitrofin import APP_ID
-        from nitrofin.ui.app import AplicacaoNitrofin
+        from aster import APP_ID
+        from aster.ui.app import AplicacaoAster
 
         cls.Gtk = Gtk
         cls.Adw = Adw
         if not Gtk.init_check():
             raise unittest.SkipTest("Display gráfico GTK 4 indisponível neste ambiente")
         Adw.init()
-        cls.app = AplicacaoNitrofin(
+        cls.app = AplicacaoAster(
             provedor=ProvedorFicticio("gpu_suspensa"),
             intervalo_segundos=0,
             application_id=f"{APP_ID}.Testes",
         )
         cls.app.register(None)
 
-    def test_app_usa_app_id_oficial(self):
-        from nitrofin import APP_ID
-        from nitrofin.ui.app import AplicacaoNitrofin
+    def _aguardar_coleta(self, janela, condicao=lambda janela: not janela._backend_pendente):
+        from gi.repository import GLib
 
-        app = AplicacaoNitrofin(
+        contexto = GLib.MainContext.default()
+        limite = time.monotonic() + 3.0
+        while not condicao(janela) and time.monotonic() < limite:
+            while contexto.pending():
+                contexto.iteration(False)
+            time.sleep(0.005)
+        self.assertTrue(condicao(janela), "A coleta assíncrona não concluiu no prazo do teste")
+
+    def test_app_usa_app_id_oficial(self):
+        from aster import APP_ID
+        from aster.ui.app import AplicacaoAster
+
+        app = AplicacaoAster(
             provedor=ProvedorFicticio("normal"),
             intervalo_segundos=0,
         )
         self.assertEqual(app.get_application_id(), APP_ID)
 
     def test_instanciacao_janela_todos_cenarios_sem_controles_escrita(self):
-        from nitrofin.ui.app import carregar_css_padrao
-        from nitrofin.ui.janela import JanelaNitrofin
+        from aster.ui.app import carregar_css_padrao
+        from aster.ui.janela import JanelaAster
 
         css_provider = carregar_css_padrao()
         self.assertIsNotNone(css_provider)
@@ -234,7 +246,6 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
                 self.Gtk.Switch,
                 self.Gtk.Scale,
                 self.Gtk.SpinButton,
-                self.Gtk.DropDown,
                 getattr(self.Adw, "SwitchRow", None),
                 getattr(self.Adw, "ComboRow", None),
                 getattr(self.Adw, "SpinRow", None),
@@ -245,12 +256,13 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         for cenario in CENARIOS_DISPONIVEIS:
             with self.subTest(cenario=cenario):
                 provedor = ProvedorFicticio(cenario)
-                janela = JanelaNitrofin(
+                janela = JanelaAster(
                     application=self.app,
                     provedor=provedor,
                     intervalo_segundos=0,
                 )
                 try:
+                    self._aguardar_coleta(janela)
                     self.assertIsNotNone(janela.estado_atual)
                     self.assertTrue(janela.banner.get_revealed())
                     self.assertEqual(janela.badge_origem.get_label(), "Dados simulados")
@@ -265,19 +277,25 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
                     widgets = _percorrer_widgets(janela)
                     for widget in widgets:
                         self.assertNotIsInstance(widget, tipos_escrita_proibidos)
+                    self.assertIs(janela.seletor_tema, next(
+                        widget for widget in widgets if isinstance(widget, self.Gtk.DropDown)
+                    ))
+                    self.assertEqual(janela.seletor_tema.get_selected(), 0)
                 finally:
                     janela.destroy()
 
     def test_janela_preserva_estado_em_erro_de_coleta(self):
-        from nitrofin.ui.janela import JanelaNitrofin
+        from aster.ui.janela import JanelaAster
 
         provedor = ProvedorFalhaNaSegundaColeta(ProvedorFicticio("gpu_suspensa"))
-        janela = JanelaNitrofin(application=self.app, provedor=provedor, intervalo_segundos=0)
+        janela = JanelaAster(application=self.app, provedor=provedor, intervalo_segundos=0)
         try:
+            self._aguardar_coleta(janela)
             self.assertFalse(janela.caixa_erro.get_visible())
             sensores_antes = janela.estado_atual.sensores
 
             janela.atualizar_agora()
+            self._aguardar_coleta(janela)
             self.assertTrue(janela.caixa_erro.get_visible())
             self.assertTrue(janela.estado_atual.desatualizado)
             self.assertEqual(janela.estado_atual.sensores, sensores_antes)
