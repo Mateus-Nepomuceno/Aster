@@ -195,7 +195,6 @@ mkdir -p "$LIBDIR" "$BINDIR" "$APPDIR" "$ICONDIR" "$STATEDIR"
 # Atualiza código-fonte sem deixar lixo de versões anteriores
 rm -rf "$LIBDIR/aster" "$LIBDIR/nitrofin" "$LIBDIR/diagnostico"
 cp -r "$REPO_ROOT/aster" "$LIBDIR/aster"
-cp -r "$REPO_ROOT/nitrofin" "$LIBDIR/nitrofin"
 cp -r "$REPO_ROOT/diagnostico" "$LIBDIR/diagnostico"
 cp "$REPO_ROOT/scripts/atalho-gnome.py" "$HOTKEY_TOOL"
 chmod 0644 "$HOTKEY_TOOL"

@@ -23,9 +23,8 @@ nitrofin-diag = "diagnostico.aster:main"
 
 [project.gui-scripts]
 aster = "aster.ui.__main__:main"
-# Alias temporário do executável antigo; o pacote shim continua disponível.
+# Alias temporário do executável antigo para facilitar a migração.
 nitrofin = "aster.ui.__main__:main"
 
 [tool.setuptools.packages.find]
-# `nitrofin*` contém apenas o shim legado de importação.
-include = ["aster*", "nitrofin*", "diagnostico*"]
+include = ["aster*", "diagnostico*"]

@@ -373,7 +373,6 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
             "aster/controle_contrato.py",
             "aster/controle_ficticio.py",
             "diagnostico/aster.py",
-            "nitrofin/__init__.py",
         ):
             self.assertIn(obrigatorio, nomes)
 
