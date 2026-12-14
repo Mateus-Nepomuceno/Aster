@@ -139,7 +139,11 @@ class TesteModeloControle(unittest.TestCase):
         self.assertIsInstance(cliente, ClienteControleFicticio)
         self.assertIsNone(aviso)
 
-        cliente_padrao, _ = resolver_cliente_controle(None)
+        # Não dependa de um socket asterd que possa existir no computador de teste.
+        from unittest.mock import patch
+
+        with patch("aster.controle.cliente.ClienteControleSocket.disponivel", return_value=False):
+            cliente_padrao, _ = resolver_cliente_controle(None)
         self.assertIsNone(cliente_padrao)
 
 
