@@ -32,7 +32,7 @@ Opções:
   --prefix DIR       Diretório de destino do serviço (padrão: /var/opt/aster)
   --systemd-dir DIR  Diretório da unit systemd (padrão: /etc/systemd/system)
   --no-systemd       Não invoca systemctl (para validação em ambiente descartável)
-  --update           Atualiza uma instalação existente mantendo remoção limpa
+  --update           Atualiza; após sucesso, mantém asterd parado e ventoinhas em automático
   --uninstall        Restaura ventoinhas para automático e remove todos os arquivos
   --dry-run          Mostra as operações sem alterar nenhum arquivo
   -h, --help         Exibe esta ajuda
@@ -473,6 +473,7 @@ migrate_legacy_service() {
         if ! "$SYSTEMCTL_BIN" daemon-reload; then
             echo "Erro crítico: daemon-reload falhou também após restaurar a unit Nitrofin; binário e bibliotecas antigos foram preservados." >&2
             restaurar_habilitacao_systemd nitrofind.service "$LEGACY_PREV_ENABLED" || echo "Erro: estado habilitado anterior da unit Nitrofin também não foi confirmado." >&2
+            restaurar_estado_legado || echo "Erro crítico: recuperação do estado ativo/habilitado Nitrofin incompleta; backups mantidos." >&2
             return 1
         fi
         restaurar_estado_legado || echo "Erro: a unit antiga foi restaurada, mas o estado ativo/habilitado anterior não pôde ser confirmado." >&2
@@ -494,6 +495,7 @@ migrate_legacy_service() {
         if ! "$SYSTEMCTL_BIN" daemon-reload; then
             echo "Erro crítico: artefatos legados restaurados, mas systemd não recarregou a unit; verifique nitrofind.service manualmente." >&2
             restaurar_habilitacao_systemd nitrofind.service "$LEGACY_PREV_ENABLED" || echo "Erro: estado habilitado anterior da unit Nitrofin também não foi confirmado." >&2
+            restaurar_estado_legado || echo "Erro crítico: recuperação do estado ativo/habilitado Nitrofin incompleta; backups mantidos." >&2
             return 1
         fi
         restaurar_estado_legado || echo "Erro: unit/artefatos Nitrofin restaurados, mas o estado ativo/habilitado anterior não foi confirmado." >&2
@@ -741,11 +743,32 @@ publicar_artefatos() {
         fi
     fi
     if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
-        # --update conserva explicitamente habilitação e atividade anteriores.
+        # --update conserva a habilitação configurada, mas termina parado em auto.
         ASTER_START_ATTEMPTED=1
-        if ! restaurar_estado_aster; then
-            echo "Erro: atualização publicada, mas o estado anterior do serviço não foi restaurado; iniciando rollback." >&2
+        local habilitado_pos_update estado_pos_update
+        habilitado_pos_update=$("$SYSTEMCTL_BIN" is-enabled asterd.service 2>/dev/null) || true
+        if [ "$habilitado_pos_update" != "$ASTER_PREV_ENABLED" ]; then
+            echo "Erro: estado de habilitação mudou durante atualização ($ASTER_PREV_ENABLED -> $habilitado_pos_update); iniciando rollback." >&2
             rollback_instalacao || echo "Erro crítico: rollback/estado anterior incompleto; backups preservados." >&2
+            return 1
+        fi
+        estado_pos_update=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+        if [ "$estado_pos_update" = "active" ]; then
+            "$SYSTEMCTL_BIN" stop asterd.service || true
+            estado_pos_update=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+        fi
+        case "$estado_pos_update" in
+            inactive|failed) ;;
+            *)
+                echo "Erro: asterd não ficou parado após atualização ($estado_pos_update); iniciando rollback." >&2
+                rollback_instalacao || echo "Erro crítico: rollback/estado anterior incompleto; backups preservados." >&2
+                return 1
+                ;;
+        esac
+        if ! "$BIN_DAEMON" --restore-auto; then
+            echo "Erro: atualização não confirmou retorno ao automático; serviço ficará parado e o rollback não o reiniciará." >&2
+            ASTER_PREV_ACTIVE="inactive"
+            rollback_instalacao || echo "Erro crítico: rollback incompleto; backups preservados e serviço mantido parado." >&2
             return 1
         fi
         ASTER_START_ATTEMPTED=0
@@ -862,7 +885,11 @@ limpar_staging
 trap - EXIT
 
 if [ "$NO_SYSTEMD" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
-    echo "Serviço instalado em $RESOLVED_PREFIX. Para iniciar sem habilitar no boot: systemctl start asterd.service"
+    if [ "$ACTION" = "update" ]; then
+        echo "Atualização concluída: asterd permanece parado e o retorno ao automático foi confirmado. Habilitação no boot preservada ($ASTER_PREV_ENABLED). Para iniciar manualmente: systemctl start asterd.service"
+    else
+        echo "Serviço instalado em $RESOLVED_PREFIX. Para iniciar sem habilitar no boot: systemctl start asterd.service"
+    fi
 else
     echo "Serviço asterd ($ACTION) preparado em $RESOLVED_PREFIX (modo sem systemd)."
 fi
