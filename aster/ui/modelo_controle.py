@@ -194,7 +194,11 @@ def marcar_erro_controle(
 ) -> EstadoControleUI:
     """Reflete erro de serviço, permissão ou comando sem fingir aplicação."""
     detalhe = str(erro).strip() or "Erro desconhecido no serviço de controle."
-    base = estado_anterior or EstadoControleUI(
+    base = (
+        estado_anterior
+        if estado_anterior is not None and estado_anterior.cliente_configurado
+        else None
+    ) or EstadoControleUI(
         cliente_configurado=True,
         servico_ativo=False,
         controles_habilitados=False,

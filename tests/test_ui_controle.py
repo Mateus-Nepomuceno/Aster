@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import time
 
 from aster.controle_contrato import (
     CURVAS_PADRAO,
@@ -93,8 +94,9 @@ class TesteModeloControle(unittest.TestCase):
         self.assertIn("grupo nao autorizado", negado.erro_controle or "")
 
         invalido = marcar_erro_controle(base, ComandoInvalidoControle("fora da faixa"), eh_simulado=True)
-        self.assertTrue(invalido.controles_habilitados)
-        self.assertEqual(invalido.modo, "auto")
+        self.assertFalse(invalido.controles_habilitados)
+        self.assertFalse(invalido.estado_confirmado)
+        self.assertEqual(invalido.modo_texto, "Indisponível (estado não confirmado)")
         self.assertIn("fora da faixa", invalido.erro_controle or "")
 
     def test_servico_indisponivel_descarta_modo_maximo_obsoleto(self):
@@ -151,24 +153,35 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         from gi.repository import Adw, Gtk
 
         from aster import APP_ID
-        from aster.ui.app import AplicacaoNitrofin
+        from aster.ui.app import AplicacaoAster
 
         cls.Gtk = Gtk
         cls.Adw = Adw
         if not Gtk.init_check():
             raise unittest.SkipTest("Display gráfico GTK 4 indisponível neste ambiente")
         Adw.init()
-        cls.app = AplicacaoNitrofin(
+        cls.app = AplicacaoAster(
             provedor=ProvedorFicticio("gpu_suspensa"),
             intervalo_segundos=0,
             application_id=f"{APP_ID}.TestesControle",
         )
         cls.app.register(None)
 
-    def _criar_janela(self, cliente_controle):
-        from aster.ui.janela import JanelaNitrofin
+    def _aguardar_coleta(self, janela):
+        from gi.repository import GLib
 
-        return JanelaNitrofin(
+        contexto = GLib.MainContext.default()
+        limite = time.monotonic() + 3.0
+        while janela._backend_pendente and time.monotonic() < limite:
+            while contexto.pending():
+                contexto.iteration(False)
+            time.sleep(0.005)
+        self.assertFalse(janela._backend_pendente, "A coleta assíncrona não concluiu no prazo do teste")
+
+    def _criar_janela(self, cliente_controle):
+        from aster.ui.janela import JanelaAster
+
+        return JanelaAster(
             application=self.app,
             provedor=ProvedorFicticio("gpu_suspensa"),
             intervalo_segundos=0,
@@ -180,6 +193,7 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
             with self.subTest(cenario=cenario):
                 janela = self._criar_janela(ClienteControleFicticio(cenario))
                 try:
+                    self._aguardar_coleta(janela)
                     self.assertTrue(janela.banner.get_revealed())
                     self.assertEqual(janela.badge_origem_controle.get_label(), "Controle simulado")
                     if cenario == "servico_indisponivel":
@@ -194,69 +208,63 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
                         self.assertTrue(janela.estado_controle_atual.emergencia_termica)
                         self.assertIn("Emergência", janela.banner.get_title())
                     else:
-                        self.assertTrue(janela.estado_controle_atual.controles_habilitados)
+                        self.assertFalse(janela.estado_controle_atual.controles_habilitados)
                         self.assertFalse(janela.caixa_emergencia.get_visible())
+                    for botao in janela.botoes_modo.values():
+                        self.assertFalse(botao.get_sensitive())
+                    for botao in janela.botoes_curva.values():
+                        self.assertFalse(botao.get_sensitive())
+                    self.assertFalse(janela.slider_cpu.get_sensitive())
+                    self.assertFalse(janela.slider_gpu.get_sensitive())
+                    self.assertFalse(janela.botao_aplicar_manual.get_sensitive())
+                    self.assertFalse(janela.botao_restaurar_auto.get_sensitive())
                 finally:
                     janela.destroy()
 
-    def test_fluxo_modos_manual_com_botao_explicito_curva_e_restaurar_auto(self):
+    def test_controle_simulado_mantem_widgets_desabilitados_e_nao_aplica_comandos(self):
         cliente = ClienteEspiaoManual("ativo_auto")
         janela = self._criar_janela(cliente)
         try:
-            # Troca para máximo
+            self._aguardar_coleta(janela)
+            estado_antes = cliente.obter_status()
             janela.definir_modo_maximo()
-            self.assertEqual(janela.estado_controle_atual.modo, "max")
-            self.assertTrue(janela.botao_restaurar_auto.has_css_class("suggested-action"))
-
-            # Selecionar modo manual e arrastar sliders NÃO dispara chamadas ao serviço
             janela.botoes_modo["manual"].set_active(True)
-            self.assertTrue(janela.painel_manual.get_visible())
             janela.slider_cpu.set_value(65)
             janela.slider_gpu.set_value(75)
-            self.assertEqual(cliente.chamadas_manual, 0)
-            self.assertEqual(janela.label_cpu_pct.get_label(), "65%")
-            self.assertEqual(janela.label_gpu_pct.get_label(), "75%")
-
-            # Apenas o botão explícito aplica velocidades
             janela.aplicar_velocidades_manuais()
-            self.assertEqual(cliente.chamadas_manual, 1)
-            self.assertEqual(janela.estado_controle_atual.modo, "manual")
-            self.assertEqual(janela.estado_controle_atual.aplicado_cpu_pct, 65)
-            self.assertEqual(janela.estado_controle_atual.aplicado_gpu_pct, 75)
-
-            # Curvas térmicas padrão
             for preset in CURVAS_PADRAO:
                 janela.definir_curva(preset)
-                self.assertEqual(janela.estado_controle_atual.modo, "curva")
-                self.assertEqual(janela.estado_controle_atual.preset_curva, preset)
-
-            # Restaurar automático
             janela.restaurar_automatico()
-            self.assertEqual(janela.estado_controle_atual.modo, "auto")
-            self.assertFalse(janela.botao_restaurar_auto.has_css_class("suggested-action"))
+            self.assertEqual(cliente.chamadas_manual, 0)
+            self.assertEqual(cliente.obter_status(), estado_antes)
+            self.assertFalse(janela.estado_controle_atual.controles_habilitados)
+            self.assertFalse(janela.botao_aplicar_manual.get_sensitive())
         finally:
             janela.destroy()
 
     def test_carga_alta_piso_exibe_alerta_e_acesso_negado_bloqueia_controles(self):
-        # 1. Piso térmico de segurança
+        # O status simulado é informativo; não deve aplicar nenhum comando físico.
         janela_piso = self._criar_janela(ClienteControleFicticio("carga_alta_piso"))
         try:
+            self._aguardar_coleta(janela_piso)
             janela_piso.aplicar_velocidades_manuais(cpu_pct=15, gpu_pct=15)
-            self.assertTrue(janela_piso.caixa_piso.get_visible())
-            self.assertEqual(janela_piso.estado_controle_atual.alvo_cpu_pct, 15)
-            self.assertEqual(janela_piso.estado_controle_atual.aplicado_cpu_pct, 70)
-            self.assertEqual(janela_piso.estado_controle_atual.aplicado_gpu_pct, 40)
-
-            janela_piso.restaurar_automatico()
             self.assertFalse(janela_piso.caixa_piso.get_visible())
-            self.assertEqual(janela_piso.estado_controle_atual.modo, "auto")
+            self.assertFalse(janela_piso.estado_controle_atual.controles_habilitados)
+            self.assertFalse(janela_piso.botao_aplicar_manual.get_sensitive())
         finally:
             janela_piso.destroy()
 
         # 2. Acesso negado não finge alteração e desabilita controles
         janela_negado = self._criar_janela(ClienteControleFicticio("acesso_negado"))
         try:
-            janela_negado.definir_modo_maximo()
+            self._aguardar_coleta(janela_negado)
+            janela_negado.aplicar_estado_controle(
+                marcar_erro_controle(
+                    janela_negado.estado_controle_atual,
+                    AcessoNegadoControle("Permissão negada na simulação."),
+                    eh_simulado=True,
+                )
+            )
             self.assertTrue(janela_negado.caixa_erro_controle.get_visible())
             self.assertTrue(janela_negado.estado_controle_atual.acesso_negado)
             self.assertEqual(janela_negado.estado_controle_atual.modo, "auto")

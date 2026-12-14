@@ -57,6 +57,23 @@ def conectar_socket(
         return snapshot, cliente, None, exc
 
 
+def inicio_pos_autorizacao_permitido(
+    autorizado: bool,
+    telemetria_valida: bool,
+    status: EstadoControleVentoinhas | None,
+) -> bool:
+    """Gate puro aplicado depois da autorização interativa e antes de StartUnit.
+
+    `status=None` significa que o socket não está disponível (o serviço não
+    confirmou atividade); quando existe status, ele precisa ser real e inativo.
+    """
+    return bool(
+        autorizado
+        and telemetria_valida
+        and (status is None or (status.origem == "real" and not status.servico_ativo))
+    )
+
+
 def executar_acao_validada(
     provedor: ProvedorLeitura,
     cliente: ProtocoloClienteControle,
