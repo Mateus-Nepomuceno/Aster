@@ -145,7 +145,9 @@ class ControladorVentoinhas:
         self._ultimo_delta_boot: float = self._delta_boot_atual()
 
         self._estado = EstadoControleVentoinhas(
-            servico_ativo=True,
+            # Só anuncia serviço ativo depois que o retorno ao modo automático
+            # foi confirmado na inicialização.
+            servico_ativo=False,
             origem=self.origem,
             modo="auto",
             ultimo_evento="Controle automático do firmware ativo.",
@@ -253,12 +255,12 @@ class ControladorVentoinhas:
         )
 
     def inicializar_automatico(self) -> EstadoControleVentoinhas:
-        """Garante modo `auto` ao iniciar o daemon sem derrubar a subida se `hwmon` faltar."""
+        """Só conclui startup depois de confirmar ambos os canais em modo `auto`."""
         with self._lock:
             return self._restaurar_automatico_interno(
                 "Serviço asterd iniciado em modo automático do firmware.",
                 zerar_falhas=True,
-                propagar_erro_hw=False,
+                propagar_erro_hw=True,
             )
 
     def obter_status(self) -> EstadoControleVentoinhas:

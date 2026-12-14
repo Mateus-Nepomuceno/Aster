@@ -396,12 +396,34 @@ restaurar_estado_legado() {
 }
 
 validar_legado_restaurado() {
-    [ -f "$LEGACY_UNIT_FILE" ] && [ ! -L "$LEGACY_UNIT_FILE" ] && \
-    [ -f "$LEGACY_BIN_DAEMON" ] && [ -x "$LEGACY_BIN_DAEMON" ] && [ ! -L "$LEGACY_BIN_DAEMON" ] && \
-    [ -f "$LEGACY_MANIFEST" ] && [ ! -L "$LEGACY_MANIFEST" ] && \
-    [ -d "$LEGACY_LIBDIR/nitrofin" ] && [ ! -L "$LEGACY_LIBDIR/nitrofin" ] && \
-    cmp -s "$LEGACY_MANIFEST" <(printf '%s\n' "$LEGACY_BIN_DAEMON" "$LEGACY_UNIT_FILE" "$LEGACY_LIBDIR") && \
-    validar_unit_legada && validar_caminhos_legados
+    local estado_enabled estado_active
+    case "${LEGACY_PREV_ENABLED:-}" in
+        enabled|disabled) ;;
+        *) echo "Erro: estado Nitrofin anterior não foi capturado; recuperação não pode ser confirmada." >&2; return 1 ;;
+    esac
+    case "${LEGACY_PREV_ACTIVE:-}" in
+        active|inactive|failed) ;;
+        *) echo "Erro: atividade Nitrofin anterior não foi capturada; recuperação não pode ser confirmada." >&2; return 1 ;;
+    esac
+    if [ ! -f "$LEGACY_UNIT_FILE" ] || [ -L "$LEGACY_UNIT_FILE" ] || \
+       [ ! -f "$LEGACY_BIN_DAEMON" ] || [ ! -x "$LEGACY_BIN_DAEMON" ] || [ -L "$LEGACY_BIN_DAEMON" ] || \
+       [ ! -f "$LEGACY_MANIFEST" ] || [ -L "$LEGACY_MANIFEST" ] || \
+       [ ! -d "$LEGACY_LIBDIR/nitrofin" ] || [ -L "$LEGACY_LIBDIR/nitrofin" ] || \
+       ! cmp -s "$LEGACY_MANIFEST" <(printf '%s\n' "$LEGACY_BIN_DAEMON" "$LEGACY_UNIT_FILE" "$LEGACY_LIBDIR") || \
+       ! validar_unit_legada || ! validar_caminhos_legados; then
+        echo "Erro: artefatos Nitrofin não foram confirmados no layout original; Aster e legado permanecem preservados." >&2
+        return 1
+    fi
+    if ! "$SYSTEMCTL_BIN" daemon-reload; then
+        echo "Erro: daemon-reload não confirmou a unit Nitrofin restaurada; Aster e legado permanecem preservados." >&2
+        return 1
+    fi
+    estado_enabled=$("$SYSTEMCTL_BIN" is-enabled nitrofind.service 2>/dev/null) || true
+    estado_active=$("$SYSTEMCTL_BIN" is-active nitrofind.service 2>/dev/null) || true
+    if [ "$estado_enabled" != "$LEGACY_PREV_ENABLED" ] || [ "$estado_active" != "$LEGACY_PREV_ACTIVE" ]; then
+        echo "Erro: estado Nitrofin restaurado diverge do anterior (enabled=$estado_enabled/$LEGACY_PREV_ENABLED, active=$estado_active/$LEGACY_PREV_ACTIVE); Aster e legado permanecem preservados." >&2
+        return 1
+    fi
 }
 
 restaurar_estado_aster() {
@@ -905,14 +927,14 @@ fi
 if ! migrate_legacy_service; then
     if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
         if ! validar_legado_restaurado; then
-            echo "Erro crítico: migração falhou e o legado não foi confirmado em seu layout original; instalação Aster nova e backups anteriores preservados para recuperação manual." >&2
+            echo "Erro crítico: migração falhou e o legado não teve artefatos, daemon-reload e estado enabled/active confirmados; instalação Aster nova e backups anteriores preservados para recuperação manual." >&2
             exit 1
         fi
         if ! rollback_instalacao; then
             echo "Erro crítico: legado preservado, mas rollback Aster incompleto; ambos os conjuntos de artefatos foram preservados onde possível." >&2
             exit 1
         fi
-        echo "Erro: migração Nitrofin falhou; legado confirmado e versão Aster anterior restaurada." >&2
+        echo "Erro: migração Nitrofin falhou; artefatos, daemon-reload e estado Nitrofin confirmados, versão Aster anterior restaurada." >&2
     fi
     exit 1
 fi

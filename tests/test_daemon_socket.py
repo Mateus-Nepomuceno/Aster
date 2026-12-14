@@ -282,6 +282,53 @@ class TesteDaemonUnixSocket(unittest.TestCase):
             rc = daemon_main(["--sys-root", str(self.sys_root), "--restore-auto"])
         self.assertEqual(rc, 1)
 
+    def test_startup_nao_publica_socket_se_pwm_enable_nao_confirmar_auto(self) -> None:
+        from unittest.mock import patch
+        from aster.controle.hw_pwm import ResultadoEscritaPwm
+
+        servidor = ServidorSocketAsterd(
+            self.socket_path,
+            ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False),
+            uids_autorizados=(os.geteuid(),),
+        )
+        retorno_incorreto = ResultadoEscritaPwm(
+            hwmon_acer="hwmon5",
+            modo_solicitado="auto",
+            pwm1_enable_escrito=2,
+            pwm2_enable_escrito=2,
+            pwm1_enable_lido=1,
+            pwm2_enable_lido=2,
+            retorno_confirmado=False,
+        )
+
+        with patch.object(servidor.controlador._pwm, "aplicar_automatico", return_value=retorno_incorreto):
+            with self.assertRaisesRegex(ErroControle, "não confirmado"):
+                servidor.servir_para_sempre()
+
+        self.assertFalse(self.socket_path.exists())
+        self.assertFalse(servidor.aguardar_pronto(timeout=0))
+        self.assertFalse(servidor.controlador.obter_status().servico_ativo)
+
+    def test_startup_nao_publica_socket_se_leitura_pwm_auto_gera_erro(self) -> None:
+        from unittest.mock import patch
+
+        servidor = ServidorSocketAsterd(
+            self.socket_path,
+            ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False),
+            uids_autorizados=(os.geteuid(),),
+        )
+
+        with patch.object(
+            servidor.controlador._pwm,
+            "aplicar_automatico",
+            side_effect=ErroControle("Falha simulada ao ler pwm2_enable."),
+        ):
+            with self.assertRaisesRegex(ErroControle, "Falha ao restaurar modo automático"):
+                servidor.servir_para_sempre()
+
+        self.assertFalse(self.socket_path.exists())
+        self.assertFalse(servidor.controlador.obter_status().servico_ativo)
+
     def test_daemon_main_retorna_1_sem_traceback_se_restore_no_shutdown_falhar(self) -> None:
         from contextlib import redirect_stderr
         from io import StringIO

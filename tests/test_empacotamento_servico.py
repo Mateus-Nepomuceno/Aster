@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import os
 import shutil
+import json
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -234,7 +235,8 @@ elif cmd == 'is-active':
     print(state['legacy_active'] if unit == 'nitrofind.service' else state['aster_active'])
 elif cmd in ('stop', 'start'):
     key = 'legacy_active' if unit == 'nitrofind.service' else 'aster_active'
-    state[key] = 'inactive' if cmd == 'stop' else 'active'
+    if not (cmd == 'start' and unit == 'nitrofind.service' and os.getenv('FAKE_REFUSE_LEGACY_START')):
+        state[key] = 'inactive' if cmd == 'stop' else 'active'
 elif cmd in ('disable', 'enable'):
     unit = sys.argv[-1]
     key = 'legacy_enabled' if unit == 'nitrofind.service' else 'aster_enabled'
@@ -335,13 +337,37 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         )
 
         self.assertNotEqual(resultado.returncode, 0, resultado.stdout)
-        self.assertIn("legado confirmado", resultado.stderr)
+        self.assertIn("estado Nitrofin confirmados", resultado.stderr)
         self.assertIn("versão Aster anterior restaurada", resultado.stderr)
         self.assertEqual(marcador_aster.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
         self.assertTrue(legacy_unit.is_file())
         self.assertTrue(legacy_bin.is_file())
         self.assertTrue(legacy_manifest.is_file())
         self.assertTrue((legacy_lib / "old-module.py").is_file())
+        estado_final = json.loads(estado.read_text(encoding="utf-8"))
+        self.assertEqual(estado_final["legacy_enabled"], "enabled")
+        self.assertEqual(estado_final["legacy_active"], "active")
+
+        # Se a recuperação não restabelecer o estado runtime anterior, a versão
+        # Aster anterior não pode ser reativada nem substituir a instalação nova.
+        estado.write_text(
+            '{"legacy_enabled":"enabled","legacy_active":"active",'
+            '"aster_enabled":"disabled","aster_active":"inactive","reloads":0}',
+            encoding="utf-8",
+        )
+        resultado_incompleto = subprocess.run(
+            ["bash", str(fixture_script), "--update", "--prefix", str(self.prefix),
+             "--systemd-dir", str(fake_systemd)],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "FAKE_SYSTEMCTL_STATE": str(estado), "FAKE_REFUSE_LEGACY_START": "1"},
+        )
+        self.assertNotEqual(resultado_incompleto.returncode, 0, resultado_incompleto.stdout)
+        self.assertIn("estado enabled/active confirmados", resultado_incompleto.stderr)
+        self.assertNotEqual(marcador_aster.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
+        self.assertTrue(legacy_unit.is_file())
+        self.assertTrue(legacy_bin.is_file())
+        self.assertTrue(list((self.prefix / "lib").glob(".aster-backup-*")))
+        self.assertTrue(list((self.prefix / "bin").glob(".asterd-backup-*")))
 
 
 if __name__ == "__main__":
