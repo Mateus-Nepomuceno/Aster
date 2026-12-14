@@ -213,6 +213,11 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
+if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && ! command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+    echo "Erro: systemctl indisponível; instalação/atualização real cancelada sem alterar artefatos." >&2
+    exit 1
+fi
+
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
@@ -222,6 +227,15 @@ STATEDIR="$RESOLVED_PREFIX/share"
 MANIFEST="$STATEDIR/manifest-servico.txt"
 BIN_DAEMON="$BINDIR/asterd"
 UNIT_FILE="$RESOLVED_SYSTEMD/asterd.service"
+TXN_TAG="$$-${RANDOM}"
+STAGE_PACKAGE="$LIBDIR/.aster-stage-$TXN_TAG"
+STAGE_DAEMON="$BINDIR/.asterd-stage-$TXN_TAG"
+STAGE_UNIT="$RESOLVED_SYSTEMD/.asterd.service-stage-$TXN_TAG"
+STAGE_MANIFEST="$STATEDIR/.manifest-stage-$TXN_TAG"
+BACKUP_PACKAGE="$LIBDIR/.aster-backup-$TXN_TAG"
+BACKUP_DAEMON="$BINDIR/.asterd-backup-$TXN_TAG"
+BACKUP_UNIT="$RESOLVED_SYSTEMD/.asterd.service-backup-$TXN_TAG"
+BACKUP_MANIFEST="$STATEDIR/.manifest-backup-$TXN_TAG"
 EXIGIR_ROOT=0
 if [ "$NO_SYSTEMD" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     EXIGIR_ROOT=1
@@ -245,6 +259,14 @@ validar_caminhos_instalacao() {
     done
 }
 
+renderizar_unit_aster() {
+    python3 -B -c '
+import pathlib, sys
+src, bindir = sys.argv[1], sys.argv[2]
+sys.stdout.write(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir))
+' "$REPO_ROOT/packaging/asterd.service.in" "$BINDIR"
+}
+
 # Migração suportada somente para a instalação antiga conhecida.
 LEGACY_PREFIX="/var/opt/nitrofin"
 LEGACY_LIBDIR="$LEGACY_PREFIX/lib"
@@ -253,11 +275,56 @@ LEGACY_STATEDIR="$LEGACY_PREFIX/share"
 LEGACY_MANIFEST="$LEGACY_STATEDIR/manifest-servico.txt"
 LEGACY_BIN_DAEMON="$LEGACY_BINDIR/nitrofind"
 LEGACY_UNIT_FILE="$RESOLVED_SYSTEMD/nitrofind.service"
+LEGACY_UNIT_BACKUP="${LEGACY_UNIT_FILE}.aster-migration-backup-$$"
+LEGACY_BIN_BACKUP="${LEGACY_BIN_DAEMON}.aster-migration-backup-$$"
+LEGACY_MANIFEST_BACKUP="${LEGACY_MANIFEST}.aster-migration-backup-$$"
+LEGACY_LIB_BACKUP="$LEGACY_PREFIX/.nitrofin-lib-migration-backup-$$"
+
+validar_unit_legada() {
+    local stop_post
+    for stop_post in "-$LEGACY_BIN_DAEMON --restore-auto" "$LEGACY_BIN_DAEMON --restore-auto"; do
+        if cmp -s "$LEGACY_UNIT_FILE" <(printf '%s\n' \
+            '[Unit]' \
+            'Description=Nitrofin — serviço mínimo de controle seguro de ventoinhas (Acer Nitro AN515-58)' \
+            'After=multi-user.target' \
+            'ConditionPathExists=/sys/devices/platform/acer-wmi' \
+            '' \
+            '[Service]' \
+            'Type=simple' \
+            'Group=wheel' \
+            "ExecStart=$LEGACY_BIN_DAEMON --socket /run/nitrofin/nitrofind.sock" \
+            "ExecStopPost=$stop_post" \
+            'Restart=on-failure' \
+            'RestartSec=3' \
+            'RuntimeDirectory=nitrofin' \
+            'RuntimeDirectoryMode=0750' \
+            'UMask=0007' \
+            'ProtectSystem=strict' \
+            'ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin' \
+            'ProtectHome=yes' \
+            'PrivateTmp=yes' \
+            'ProtectKernelModules=yes' \
+            'ProtectKernelLogs=yes' \
+            'ProtectControlGroups=yes' \
+            'NoNewPrivileges=yes' \
+            'CapabilityBoundingSet=' \
+            'RestrictAddressFamilies=AF_UNIX' \
+            'LockPersonality=yes' \
+            'MemoryDenyWriteExecute=yes' \
+            '' \
+            '[Install]' \
+            'WantedBy=multi-user.target'); then
+            return 0
+        fi
+    done
+    return 1
+}
 
 validar_caminhos_legados() {
     local par
     for par in "$LEGACY_PREFIX" "$LEGACY_BINDIR" "$LEGACY_BIN_DAEMON" \
-               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE"; do
+               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE" \
+               "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
         if ! rejeitar_cadeia_symlink "instalação legada" "$par" 1; then
             return 1
         fi
@@ -286,12 +353,16 @@ migrate_legacy_service() {
         return 1
     fi
     if ! cmp -s "$LEGACY_MANIFEST" <(printf '%s\n' "$LEGACY_BIN_DAEMON" "$LEGACY_UNIT_FILE" "$LEGACY_LIBDIR") || \
-       ! grep -Fxq "ExecStart=$LEGACY_BIN_DAEMON --socket /run/nitrofin/nitrofind.sock" "$LEGACY_UNIT_FILE" || \
-       { ! grep -Fxq "ExecStopPost=$LEGACY_BIN_DAEMON --restore-auto" "$LEGACY_UNIT_FILE" && \
-         ! grep -Fxq "ExecStopPost=-$LEGACY_BIN_DAEMON --restore-auto" "$LEGACY_UNIT_FILE"; }; then
+       ! validar_unit_legada; then
         echo "Erro: unit/manifesto antigo não corresponde exatamente à instalação conhecida; arquivos preservados." >&2
         return 1
     fi
+    for caminho in "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
+        if [ -e "$caminho" ] || [ -L "$caminho" ]; then
+            echo "Erro: backup de migração já existe ($caminho); instalação antiga preservada." >&2
+            return 1
+        fi
+    done
     if ! command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
         echo "Erro: systemctl indisponível; instalação legada preservada." >&2
         return 1
@@ -314,20 +385,51 @@ migrate_legacy_service() {
         echo "Erro: não foi possível desabilitar unit antiga; artefatos preservados." >&2
         return 1
     fi
-    if ! validar_caminhos_legados || ! rm -f -- "$LEGACY_UNIT_FILE"; then
-        echo "Erro: não foi possível remover unit antiga após restaurar auto; demais artefatos preservados." >&2
+    if ! validar_caminhos_legados || ! mv -- "$LEGACY_UNIT_FILE" "$LEGACY_UNIT_BACKUP"; then
+        echo "Erro: não foi possível isolar a unit antiga após restaurar auto; artefatos preservados." >&2
         return 1
     fi
     if ! "$SYSTEMCTL_BIN" daemon-reload; then
-        echo "Erro: daemon-reload falhou; binário e bibliotecas antigos foram preservados." >&2
+        if ! mv -- "$LEGACY_UNIT_BACKUP" "$LEGACY_UNIT_FILE"; then
+            echo "Erro crítico: daemon-reload falhou e a unit antiga não pôde ser restaurada; backup preservado em $LEGACY_UNIT_BACKUP." >&2
+            return 1
+        fi
+        if ! "$SYSTEMCTL_BIN" daemon-reload; then
+            echo "Erro crítico: daemon-reload falhou também após restaurar a unit Nitrofin; binário e bibliotecas antigos foram preservados." >&2
+            return 1
+        fi
+        echo "Erro: daemon-reload falhou ao isolar unit antiga; ela foi restaurada e os demais artefatos foram preservados." >&2
         return 1
     fi
-    if ! validar_caminhos_legados; then
-        echo "Erro: caminhos antigos mudaram; arquivos restantes preservados." >&2
+    if ! validar_caminhos_legados || \
+       ! mv -- "$LEGACY_BIN_DAEMON" "$LEGACY_BIN_BACKUP" || \
+       ! mv -- "$LEGACY_MANIFEST" "$LEGACY_MANIFEST_BACKUP" || \
+       ! mv -- "$LEGACY_LIBDIR/nitrofin" "$LEGACY_LIB_BACKUP"; then
+        local restauracao_falhou=0
+        [ ! -e "$LEGACY_LIB_BACKUP" ] || mv -- "$LEGACY_LIB_BACKUP" "$LEGACY_LIBDIR/nitrofin" || restauracao_falhou=1
+        [ ! -e "$LEGACY_MANIFEST_BACKUP" ] || mv -- "$LEGACY_MANIFEST_BACKUP" "$LEGACY_MANIFEST" || restauracao_falhou=1
+        [ ! -e "$LEGACY_BIN_BACKUP" ] || mv -- "$LEGACY_BIN_BACKUP" "$LEGACY_BIN_DAEMON" || restauracao_falhou=1
+        if [ "$restauracao_falhou" -eq 1 ] || ! mv -- "$LEGACY_UNIT_BACKUP" "$LEGACY_UNIT_FILE"; then
+            echo "Erro crítico: migração parcial; backups legados preservados para recuperação manual." >&2
+            return 1
+        fi
+        if ! "$SYSTEMCTL_BIN" daemon-reload; then
+            echo "Erro crítico: artefatos legados restaurados, mas systemd não recarregou a unit; verifique nitrofind.service manualmente." >&2
+            return 1
+        fi
+        echo "Erro: não foi possível isolar os artefatos legados; unit e arquivos foram restaurados." >&2
         return 1
     fi
-    rm -f -- "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST"
-    rm -rf -- "$LEGACY_LIBDIR/nitrofin"
+    if ! validar_caminhos_legados || \
+       ! validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup legado antes da remoção" 1; then
+        echo "Erro: backups legados não passaram na validação final; estão preservados em $LEGACY_PREFIX e $RESOLVED_SYSTEMD." >&2
+        return 1
+    fi
+    if ! rm -f -- "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" || \
+       ! rm -rf -- "$LEGACY_LIB_BACKUP"; then
+        echo "Aviso: Aster está instalado e a unit legada foi retirada; backups antigos permanecem para remoção manual." >&2
+        return 1
+    fi
     rmdir "$LEGACY_LIBDIR" 2>/dev/null || true
     rmdir "$LEGACY_STATEDIR" 2>/dev/null || true
     rmdir "$LEGACY_BINDIR" 2>/dev/null || true
@@ -351,9 +453,165 @@ validar_instalacao_aster_existente() {
        ! cmp -s "$MANIFEST" <(printf '%s\n' "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR") || \
        [ ! -x "$BIN_DAEMON" ] || [ ! -f "$UNIT_FILE" ] || [ ! -d "$LIBDIR/aster" ] || \
        ! validar_arvore_sem_symlinks "$LIBDIR/aster" "bibliotecas Aster" "$EXIGIR_ROOT" || \
-       ! grep -Fxq "ExecStart=$BIN_DAEMON --socket /run/aster/asterd.sock" "$UNIT_FILE" || \
-       ! grep -Fxq "ExecStopPost=$BIN_DAEMON --restore-auto" "$UNIT_FILE"; then
+       ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster); then
         echo "Erro: instalação Aster existente incompleta ou divergente; arquivos preservados." >&2
+        return 1
+    fi
+}
+
+preparar_artefatos() {
+    if ! mkdir -p "$LIBDIR" "$BINDIR" "$STATEDIR" "$RESOLVED_SYSTEMD"; then
+        echo "Erro: não foi possível preparar diretórios de destino; instalação preservada." >&2
+        return 1
+    fi
+    if ! validar_caminhos_instalacao || \
+       ! rejeitar_cadeia_symlink "código fonte" "$REPO_ROOT/aster" || \
+       ! rejeitar_cadeia_symlink "template systemd" "$REPO_ROOT/packaging/asterd.service.in" || \
+       ! validar_arvore_sem_symlinks "$REPO_ROOT/aster" "código fonte do pacote Aster"; then
+        echo "Erro: cadeia de destinos insegura; preparação cancelada." >&2
+        return 1
+    fi
+    for caminho in "$STAGE_PACKAGE" "$STAGE_DAEMON" "$STAGE_UNIT" "$STAGE_MANIFEST" \
+                   "$BACKUP_PACKAGE" "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST"; do
+        if [ -e "$caminho" ] || [ -L "$caminho" ]; then
+            echo "Erro: caminho temporário de transação já existe ($caminho); nenhum arquivo foi substituído." >&2
+            return 1
+        fi
+        if ! rejeitar_cadeia_symlink "transação Aster" "$caminho" "$EXIGIR_ROOT"; then
+            return 1
+        fi
+    done
+    if ! cp -r "$REPO_ROOT/aster" "$STAGE_PACKAGE" || \
+       ! chmod -R go-w "$STAGE_PACKAGE" || \
+       ! validar_arvore_sem_symlinks "$STAGE_PACKAGE" "bibliotecas Aster preparadas" "$EXIGIR_ROOT"; then
+        echo "Erro: não foi possível preparar/validar o pacote Aster; instalação existente preservada." >&2
+        return 1
+    fi
+    find "$STAGE_PACKAGE" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+    if ! cat > "$STAGE_DAEMON" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
+exec python3 -B -m aster.controle.daemon "\$@"
+EOF
+    then
+        echo "Erro: não foi possível preparar o executável; instalação existente preservada." >&2
+        return 1
+    fi
+    if ! chmod 0755 "$STAGE_DAEMON" || \
+       ! renderizar_unit_aster > "$STAGE_UNIT" || ! chmod 0644 "$STAGE_UNIT" || \
+       ! printf '%s\n' "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR" > "$STAGE_MANIFEST" || \
+       ! validar_caminhos_instalacao || \
+       ! rejeitar_cadeia_symlink "pacote preparado" "$STAGE_PACKAGE" "$EXIGIR_ROOT" || \
+       ! rejeitar_cadeia_symlink "daemon preparado" "$STAGE_DAEMON" "$EXIGIR_ROOT" || \
+       ! rejeitar_cadeia_symlink "unit preparada" "$STAGE_UNIT" "$EXIGIR_ROOT" || \
+       ! rejeitar_cadeia_symlink "manifesto preparado" "$STAGE_MANIFEST" "$EXIGIR_ROOT"; then
+        echo "Erro: validação dos artefatos preparados falhou; instalação existente preservada." >&2
+        return 1
+    fi
+}
+
+limpar_staging() {
+    rm -rf -- "$STAGE_PACKAGE" "$STAGE_DAEMON" "$STAGE_UNIT" "$STAGE_MANIFEST"
+}
+
+rollback_instalacao() {
+    local rc=0
+    rollback_um() {
+        local final="$1" backup="$2" publicou="$3" backou="$4" tipo="$5"
+        if [ "$publicou" -eq 1 ]; then
+            if [ "$tipo" = "dir" ]; then
+                rm -rf -- "$final" || { rc=1; return; }
+            else
+                rm -f -- "$final" || { rc=1; return; }
+            fi
+        fi
+        if [ "$backou" -eq 1 ]; then
+            if [ -e "$final" ] || [ -L "$final" ]; then
+                rc=1
+                return
+            fi
+            mv -- "$backup" "$final" || rc=1
+        fi
+    }
+    # Remove apenas novos destinos que foram realmente publicados; se isso falhar,
+    # deixa o backup intacto para recuperação em vez de movê-lo para dentro do novo.
+    rollback_um "$LIBDIR/aster" "$BACKUP_PACKAGE" "${PUBLICOU_PACOTE:-0}" "${BACKUPOU_PACOTE:-0}" dir
+    rollback_um "$BIN_DAEMON" "$BACKUP_DAEMON" "${PUBLICOU_DAEMON:-0}" "${BACKUPOU_DAEMON:-0}" file
+    rollback_um "$UNIT_FILE" "$BACKUP_UNIT" "${PUBLICOU_UNIT:-0}" "${BACKUPOU_UNIT:-0}" file
+    rollback_um "$MANIFEST" "$BACKUP_MANIFEST" "${PUBLICOU_MANIFESTO:-0}" "${BACKUPOU_MANIFESTO:-0}" file
+    if [ "$NO_SYSTEMD" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+        "$SYSTEMCTL_BIN" daemon-reload || rc=1
+    fi
+    return "$rc"
+}
+
+publicar_artefatos() {
+    local -a finais=("$LIBDIR/aster" "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST")
+    local -a stages=("$STAGE_PACKAGE" "$STAGE_DAEMON" "$STAGE_UNIT" "$STAGE_MANIFEST")
+    local -a backups=("$BACKUP_PACKAGE" "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST")
+    local i
+    PUBLICOU_PACOTE=0 PUBLICOU_DAEMON=0 PUBLICOU_UNIT=0 PUBLICOU_MANIFESTO=0
+    BACKUPOU_PACOTE=0 BACKUPOU_DAEMON=0 BACKUPOU_UNIT=0 BACKUPOU_MANIFESTO=0
+    if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        if ! "$SYSTEMCTL_BIN" stop asterd.service; then
+            echo "Aviso: systemctl stop asterd.service retornou falha; estado será conferido." >&2
+        fi
+        local estado_aster
+        estado_aster=$("$SYSTEMCTL_BIN" is-active asterd.service 2>/dev/null) || true
+        case "$estado_aster" in
+            inactive|failed) ;;
+            *) echo "Erro: serviço Aster não está confirmadamente parado ($estado_aster); atualização cancelada." >&2; return 1 ;;
+        esac
+        if ! "$BIN_DAEMON" --restore-auto; then
+            echo "Erro: retorno ao automático não confirmado; atualização cancelada e versão anterior preservada." >&2
+            return 1
+        fi
+    fi
+    for i in "${!finais[@]}"; do
+        if [ -e "${finais[$i]}" ] || [ -L "${finais[$i]}" ]; then
+            if ! mv -- "${finais[$i]}" "${backups[$i]}"; then
+                echo "Erro: não foi possível guardar artefato anterior; iniciando rollback." >&2
+                rollback_instalacao || echo "Erro crítico: rollback incompleto; verifique os arquivos .aster-backup-* preservados." >&2
+                return 1
+            fi
+            case "$i" in
+                0) BACKUPOU_PACOTE=1 ;;
+                1) BACKUPOU_DAEMON=1 ;;
+                2) BACKUPOU_UNIT=1 ;;
+                3) BACKUPOU_MANIFESTO=1 ;;
+            esac
+        fi
+        if ! mv -- "${stages[$i]}" "${finais[$i]}"; then
+            echo "Erro: publicação incompleta de artefatos; iniciando rollback." >&2
+            rollback_instalacao || echo "Erro crítico: rollback incompleto; verifique os arquivos .aster-backup-* preservados." >&2
+            return 1
+        fi
+        case "$i" in
+            0) PUBLICOU_PACOTE=1 ;;
+            1) PUBLICOU_DAEMON=1 ;;
+            2) PUBLICOU_UNIT=1 ;;
+            3) PUBLICOU_MANIFESTO=1 ;;
+        esac
+    done
+    if ! validar_caminhos_instalacao || \
+       ! validar_arvore_sem_symlinks "$LIBDIR/aster" "bibliotecas publicadas" "$EXIGIR_ROOT" || \
+       ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster) || \
+       ! cmp -s "$MANIFEST" <(printf '%s\n' "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR"); then
+        echo "Erro: validação pós-publicação falhou; iniciando rollback." >&2
+        rollback_instalacao || echo "Erro crítico: rollback incompleto; verifique os arquivos .aster-backup-* preservados." >&2
+        return 1
+    fi
+    if [ "$NO_SYSTEMD" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+        if ! "$SYSTEMCTL_BIN" daemon-reload; then
+            echo "Erro: daemon-reload falhou; restaurando instalação anterior." >&2
+            rollback_instalacao || echo "Erro crítico: rollback/daemon-reload falhou; backups preservados para recuperação manual." >&2
+            return 1
+        fi
+    fi
+    if ! rm -rf -- "$BACKUP_PACKAGE" || \
+       ! rm -f -- "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST"; then
+        echo "Aviso: Aster foi publicado, mas backups da versão anterior permanecem para remoção manual." >&2
         return 1
     fi
 }
@@ -446,57 +704,23 @@ if ! validar_caminhos_instalacao || ! validar_instalacao_aster_existente; then
     exit 1
 fi
 
+trap limpar_staging EXIT
+if ! preparar_artefatos; then
+    exit 1
+fi
+
+if ! publicar_artefatos; then
+    exit 1
+fi
+
 if ! migrate_legacy_service; then
     exit 1
 fi
 
-if ! validar_caminhos_instalacao || \
-   ! rejeitar_cadeia_symlink "código fonte" "$REPO_ROOT/aster" || \
-   ! rejeitar_cadeia_symlink "template systemd" "$REPO_ROOT/packaging/asterd.service.in" || \
-   ! validar_arvore_sem_symlinks "$REPO_ROOT/aster" "código fonte do pacote Aster"; then
-    echo "Erro: caminho de destino/fonte contém symlinks ou permissões inseguras; cópia cancelada." >&2
-    exit 1
-fi
-
-mkdir -p "$LIBDIR" "$BINDIR" "$STATEDIR" "$RESOLVED_SYSTEMD"
-
-if ! validar_caminhos_instalacao; then
-    echo "Erro: cadeia de destinos mudou após mkdir; cópia cancelada." >&2
-    exit 1
-fi
-rm -rf "$LIBDIR/aster"
-cp -r "$REPO_ROOT/aster" "$LIBDIR/aster"
-chmod -R go-w "$LIBDIR/aster"
-if ! validar_arvore_sem_symlinks "$LIBDIR/aster" "bibliotecas instaladas" "$EXIGIR_ROOT"; then
-    echo "Erro: cópia instalada contém symlink ou permissões inseguras; instalação abortada." >&2
-    exit 1
-fi
-find "$LIBDIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-
-cat > "$BIN_DAEMON" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
-exec python3 -B -m aster.controle.daemon "\$@"
-EOF
-chmod 0755 "$BIN_DAEMON"
-
-python3 -B -c '
-import pathlib, sys
-src, dst, bindir = sys.argv[1], sys.argv[2], sys.argv[3]
-text = pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir)
-pathlib.Path(dst).write_text(text, encoding="utf-8")
-' "$REPO_ROOT/packaging/asterd.service.in" "$UNIT_FILE" "$BINDIR"
-chmod 0644 "$UNIT_FILE"
-
-cat > "$MANIFEST" <<EOF
-$BIN_DAEMON
-$UNIT_FILE
-$LIBDIR
-EOF
+limpar_staging
+trap - EXIT
 
 if [ "$NO_SYSTEMD" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
-    "$SYSTEMCTL_BIN" daemon-reload
     echo "Serviço instalado em $RESOLVED_PREFIX. Para iniciar sem habilitar no boot: systemctl start asterd.service"
 else
     echo "Serviço asterd ($ACTION) preparado em $RESOLVED_PREFIX (modo sem systemd)."
