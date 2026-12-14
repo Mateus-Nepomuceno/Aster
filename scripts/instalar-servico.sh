@@ -20,6 +20,7 @@ set -euo pipefail
 ACTION="install"
 DRY_RUN=0
 NO_SYSTEMD=0
+SYSTEMCTL_BIN="/usr/bin/systemctl"
 PREFIX="/opt/nitrofin"
 SYSTEMD_DIR="/etc/systemd/system"
 
@@ -105,7 +106,30 @@ if [ "$RESOLVED_SYSTEMD" != "/etc/systemd/system" ]; then
     NO_SYSTEMD=1
 fi
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+TEMP_ROOT=$(python3 -B -c 'import os; print(os.path.realpath("/tmp"))')
+is_disposable_path() {
+    case "$1" in
+        "$TEMP_ROOT"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+if [ "$NO_SYSTEMD" -eq 1 ]; then
+    if ! is_disposable_path "$RESOLVED_PREFIX" || ! is_disposable_path "$RESOLVED_SYSTEMD"; then
+        echo "Erro: --no-systemd exige --prefix e --systemd-dir dentro de $TEMP_ROOT; caminhos fora da área temporária não podem ser removidos sem confirmação do serviço." >&2
+        exit 1
+    fi
+fi
+
+# Modo sem systemd é exclusivamente para simulação descartável sem privilégios.
+if [ "$DRY_RUN" -eq 0 ] && [ "$EUID" -eq 0 ]; then
+    if [ "$NO_SYSTEMD" -eq 1 ]; then
+        echo "Erro: --no-systemd é proibido como root; use uma conta sem privilégios para simulações descartáveis." >&2
+        exit 1
+    fi
+fi
+
+if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$EUID" -ne 0 ]; then
     echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --systemd-dir descartável para testar)." >&2
     exit 1
 fi
@@ -125,11 +149,39 @@ if [ "$ACTION" = "uninstall" ]; then
         echo "[dry-run] Executaria --restore-auto e removeria: $BIN_DAEMON $LIBDIR $STATEDIR $UNIT_FILE"
         exit 0
     fi
-    if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl disable --now nitrofind.service 2>/dev/null || true
+    if [ -e "$MANIFEST" ] || [ -e "$BIN_DAEMON" ] || [ -e "$UNIT_FILE" ] || [ -e "$LIBDIR" ] || [ -d "$STATEDIR" ]; then
+        if [ ! -f "$MANIFEST" ]; then
+            echo "Erro: manifesto ausente; não é possível confirmar todos os caminhos da instalação. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
+        for artefato in "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR"; do
+            if ! grep -Fxq -- "$artefato" "$MANIFEST"; then
+                echo "Erro: manifesto não corresponde ao caminho solicitado ($artefato). Arquivos preservados." >&2
+                exit 1
+            fi
+        done
+        if [ ! -x "$BIN_DAEMON" ]; then
+            echo "Erro: executável nitrofind ausente; não é possível confirmar --restore-auto. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
     fi
-    if [ "$NO_SYSTEMD" -eq 0 ] && [ -x "$BIN_DAEMON" ]; then
-        "$BIN_DAEMON" --restore-auto 2>/dev/null || true
+    if [ "$NO_SYSTEMD" -eq 0 ] && { [ -e "$UNIT_FILE" ] || [ -e "$BIN_DAEMON" ]; }; then
+        if ! command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+            echo "Erro: systemctl indisponível; instalação preservada em $RESOLVED_PREFIX para recuperação manual." >&2
+            exit 1
+        fi
+        if [ ! -x "$BIN_DAEMON" ]; then
+            echo "Erro: executável nitrofind ausente; não é possível confirmar --restore-auto. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
+        if ! "$SYSTEMCTL_BIN" disable --now nitrofind.service; then
+            echo "Erro: não foi possível parar/desabilitar nitrofind.service; arquivos preservados em $RESOLVED_PREFIX." >&2
+            exit 1
+        fi
+        if ! "$BIN_DAEMON" --restore-auto; then
+            echo "Erro: retorno ao controle automático não foi confirmado; arquivos preservados em $RESOLVED_PREFIX para recuperação manual." >&2
+            exit 1
+        fi
     fi
     rm -f "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST"
     rm -rf "$LIBDIR"
@@ -137,8 +189,11 @@ if [ "$ACTION" = "uninstall" ]; then
     rmdir "$BINDIR" 2>/dev/null || true
     rmdir "$RESOLVED_PREFIX" 2>/dev/null || true
     rmdir "$RESOLVED_SYSTEMD" 2>/dev/null || true
-    if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl daemon-reload 2>/dev/null || true
+    if [ "$NO_SYSTEMD" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+        if ! "$SYSTEMCTL_BIN" daemon-reload; then
+            echo "Aviso: arquivos removidos e modo automático confirmado, mas systemd não atualizou a lista de units; execute systemctl daemon-reload manualmente." >&2
+            exit 1
+        fi
     fi
     echo "Serviço nitrofind removido de $RESOLVED_PREFIX (ventoinhas devolvidas ao firmware)."
     exit 0
@@ -185,8 +240,8 @@ $UNIT_FILE
 $LIBDIR
 EOF
 
-if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload
+if [ "$NO_SYSTEMD" -eq 0 ] && command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
+    "$SYSTEMCTL_BIN" daemon-reload
     echo "Serviço instalado em $RESOLVED_PREFIX. Para ativar manualmente: systemctl enable --now nitrofind.service"
 else
     echo "Serviço nitrofind ($ACTION) preparado em $RESOLVED_PREFIX (modo sem systemd)."
