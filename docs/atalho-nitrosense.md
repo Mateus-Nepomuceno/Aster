@@ -14,6 +14,12 @@ O comando grava apenas um atalho personalizado do GNOME para o usuário atual. E
 
 `--uninstall` também o remove quando o marcador Nitrofin existe. Se o usuário tiver editado a entrada depois da instalação, a remoção aborta para preservar a alteração. Instalação normal, `--dry-run` e atualização não alteram GSettings.
 
+## Concorrência
+
+O GNOME guarda os atalhos personalizados em uma lista. O helper lê a lista, compara conflitos e grava a lista atualizada; GSettings não oferece uma gravação condicional atômica (compare-and-swap). Outra aplicação que alterar atalhos entre a última leitura e a gravação pode ter sua mudança perdida. O helper confere a lista novamente imediatamente antes de gravar, mas isso não elimina a janela de corrida.
+
+**Não edite atalhos personalizados nas Configurações do GNOME enquanto `--enable-nitrosense-shortcut`, `--disable-nitrosense-shortcut` ou `--uninstall` estiver em execução.** Feche a tela de atalhos antes e só volte a editá-la depois que o comando terminar. Se for essencial preservar alterações concorrentes sem risco, use as Configurações do GNOME para adicionar/remover o atalho manualmente, em vez do helper.
+
 ## Estado da validação
 
 - **Leitura local estática:** o hwdb associa a tecla ao símbolo `KEY_PROG1`/`XF86Launch1`; o XKB lista esse keysym, e a leitura de Davi encontrou a capacidade `KEY_PROG1` em Acer WMI.

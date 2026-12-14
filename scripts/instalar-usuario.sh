@@ -35,6 +35,9 @@ Opções:
   --enable-nitrosense-shortcut   Registra XF86Launch1 como atalho do Nitrofin no GNOME
   --disable-nitrosense-shortcut  Remove somente o atalho registrado pelo Nitrofin
   -h, --help     Exibe esta ajuda
+
+Aviso: não edite atalhos personalizados nas Configurações do GNOME ao mesmo tempo
+que ativa, desativa ou remove o atalho Nitrofin; a lista não tem gravação condicional.
 EOF
 }
 
@@ -120,6 +123,7 @@ if [ -n "$HOTKEY_ACTION" ]; then
         echo "Erro: instale o Nitrofin neste prefixo antes de configurar o atalho." >&2
         exit 1
     fi
+    echo "Aviso: não edite atalhos GNOME simultaneamente durante esta operação."
     python3 -B "$HOTKEY_TOOL" "$HOTKEY_ACTION" "$BIN_UI" "$HOTKEY_MARKER"
     if [ "$HOTKEY_ACTION" = "disable" ]; then
         rm -f "$HOTKEY_MARKER"
