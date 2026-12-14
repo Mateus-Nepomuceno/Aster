@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import subprocess
+import os
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -17,13 +18,30 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.prefix = self.base / "opt#com espaco" / "nitrofin"
         self.systemd_dir = self.base / "systemd#dir"
 
-    def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _rodar(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        ambiente = os.environ.copy()
+        if env:
+            ambiente.update(env)
         return subprocess.run(
             ["bash", str(SCRIPT), *args],
             capture_output=True,
             text=True,
             check=False,
+            env=ambiente,
         )
+
+    def _preparar_systemctl_falso(self) -> Path:
+        caminho = self.base / "fake-bin" / "systemctl"
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> "$NITROFIN_TEST_SYSTEMCTL_LOG"\n'
+            'if [ "$1" = "disable" ] && [ "${NITROFIN_FAIL_DISABLE:-0}" = "1" ]; then exit 1; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        caminho.chmod(0o755)
+        return caminho
 
     def test_recusa_caminhos_na_arvore_imutavel(self):
         for proibido in ("/usr/local/nitrofin", "/usr/bin", "/lib/nitrofin", "/etc/nitrofin"):
@@ -43,6 +61,80 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse(self.prefix.exists())
         self.assertFalse(self.systemd_dir.exists())
+
+    def test_no_systemd_recusa_caminhos_de_producao(self):
+        casos = (
+            ("--no-systemd", "--dry-run"),
+            (
+                "--no-systemd", "--dry-run",
+                "--prefix", str(self.prefix),
+            ),
+            (
+                "--no-systemd", "--dry-run",
+                "--prefix", str(self.prefix),
+                "--systemd-dir", "/etc/systemd/system",
+            ),
+        )
+        for argumentos in casos:
+            with self.subTest(argumentos=argumentos):
+                resultado = self._rodar(*argumentos)
+                self.assertNotEqual(resultado.returncode, 0)
+                self.assertIn("caminhos de produção", resultado.stderr)
+
+    def test_falha_ao_parar_servico_preserva_binario_e_unit(self):
+        systemctl_falso = self._preparar_systemctl_falso()
+        log_systemctl = self.base / "systemctl.log"
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--systemctl-bin", str(systemctl_falso),
+        )
+        ambiente = {"NITROFIN_TEST_SYSTEMCTL_LOG": str(log_systemctl)}
+
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        binario = self.prefix / "bin" / "nitrofind"
+        unit = self.systemd_dir / "nitrofind.service"
+        self.assertTrue(binario.is_file())
+        self.assertTrue(unit.is_file())
+
+        removido = self._rodar(
+            "--uninstall", *argumentos,
+            env={**ambiente, "NITROFIN_FAIL_DISABLE": "1"},
+        )
+
+        self.assertNotEqual(removido.returncode, 0)
+        self.assertIn("arquivos preservados", removido.stderr)
+        self.assertTrue(binario.is_file())
+        self.assertTrue(unit.is_file())
+        chamadas = log_systemctl.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(chamadas[-1], "disable --now nitrofind.service")
+
+    def test_falha_ao_restaurar_auto_preserva_binario_e_unit(self):
+        systemctl_falso = self._preparar_systemctl_falso()
+        log_systemctl = self.base / "systemctl.log"
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--systemctl-bin", str(systemctl_falso),
+        )
+        ambiente = {"NITROFIN_TEST_SYSTEMCTL_LOG": str(log_systemctl)}
+
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        binario = self.prefix / "bin" / "nitrofind"
+        unit = self.systemd_dir / "nitrofind.service"
+        binario.write_text("#!/bin/sh\nexit 17\n", encoding="utf-8")
+        binario.chmod(0o755)
+
+        removido = self._rodar("--uninstall", *argumentos, env=ambiente)
+
+        self.assertNotEqual(removido.returncode, 0)
+        self.assertIn("retorno ao controle automático não foi confirmado", removido.stderr)
+        self.assertTrue(binario.is_file())
+        self.assertTrue(unit.is_file())
+        chamadas = log_systemctl.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(chamadas[-1], "disable --now nitrofind.service")
 
     def test_instalar_validar_hardening_atualizar_e_remover_sem_residuos(self):
         res_inst = self._rodar(
