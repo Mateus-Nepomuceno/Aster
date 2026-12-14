@@ -216,6 +216,27 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         self._aguardar_coleta(janela)
         return janela
 
+    def test_restaurar_depende_do_modo_confirmado_e_nao_da_edicao(self):
+        janela = self._janela_com_status_injetado()
+        botao = janela.botao_restaurar_auto
+        self.assertFalse(botao.get_visible())
+        janela.botoes_modo["manual"].set_active(True)
+        self.assertTrue(janela.painel_manual.get_visible())
+        self.assertFalse(botao.get_visible())
+        for origem in ("real", "simulado"):
+            for modo in ("max", "manual", "curva", "auto"):
+                with self.subTest(origem=origem, modo=modo):
+                    estado = construir_estado_controle(EstadoControleVentoinhas(
+                        servico_ativo=True, origem=origem, modo=modo,
+                    ))
+                    janela.aplicar_estado_controle(estado)
+                    self.assertEqual(botao.get_visible(), modo != "auto")
+                    self.assertEqual(botao.get_parent().get_visible(), modo != "auto")
+                    self.assertEqual(botao.get_sensitive(), origem == "real")
+                    janela.aplicar_estado_controle(replace(estado, estado_confirmado=False))
+                    self.assertFalse(botao.get_visible())
+        self.assertTrue(all(c[0] == "obter_status" for c in janela.cliente_controle.method_calls))
+
     def test_historico_fixo_de_cinco_minutos(self):
         janela = self._janela_com_status_injetado()
         self.assertEqual(janela.eixo_historico.get_text(), "Há 5 min")
