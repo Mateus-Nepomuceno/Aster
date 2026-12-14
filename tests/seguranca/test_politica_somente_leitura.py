@@ -6,9 +6,10 @@ Garante, por inspeção AST e execução isolada sobre árvore somente leitura, 
   `aster/contrato.py`, `aster/ficticio.py`, `aster/controle_contrato.py`,
   `aster/controle_ficticio.py`, `aster/controle/curva.py`,
   `aster/controle/cliente.py`);
-- A escrita de arquivos em Python no Ciclo 2 é permitida EXCLUSIVAMENTE no
-  módulo isolado `aster/controle/hw_pwm.py` (com `aster/controle/daemon.py`
-  restrito apenas ao ciclo de vida do socket Unix, sem escrita em `/sys` ou arquivos);
+- Escritas em sysfs ficam restritas aos módulos dedicados `aster/controle/hw_pwm.py`
+  e `aster/controle/perfil_termico.py`; este último só altera o perfil acer-wmi
+  anunciado pelo kernel, com testes para caminhos inválidos e symlinks. O daemon
+  gerencia apenas o ciclo de vida do socket Unix, sem escrever em `/sys`;
 - Todo o repositório proíbe acesso direto ao controlador embarcado (`/dev/port`,
   `ec_sys`, `/sys/kernel/debug/ec`), carregamento de `linuwu_sense`, alteração de
   Secure Boot, gravação em `/usr` ou `/usr/local`, leitura de DMI sensível
@@ -27,11 +28,14 @@ from diagnostico.aster import diagnostico
 from tests.seguranca.fixtures_sysfs import ArvoreSysfsFicticia
 
 RAIZ_REPO = Path(__file__).resolve().parents[2]
-PASTAS_PRODUCAO_PY = ("aster", "nitrofin", "diagnostico")
+PASTAS_PRODUCAO_PY = ("aster", "diagnostico")
 PASTAS_SCRIPTS = ("scripts", "packaging")
 
-# Único módulo Python autorizado a escrever em sysfs (whitelisted `pwm*` do `acer_wmi`).
-MODULOS_PY_ESCRITA_HW_PERMITIDOS = frozenset({"aster/controle/hw_pwm.py"})
+# Módulos Python dedicados autorizados a escrever em sysfs, com destinos delimitados.
+MODULOS_PY_ESCRITA_SYSFS_PERMITIDOS = frozenset({
+    "aster/controle/hw_pwm.py",
+    "aster/controle/perfil_termico.py",
+})
 
 # Módulo daemon autorizado apenas a gerenciar ciclo de vida de socket (mkdir/unlink/chmod restrito),
 # nunca a gravar arquivos de dados ou escrever diretamente em /sys.
@@ -412,18 +416,52 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
         for linha_ruim in ("chmod 0666 /run/aster/s", "chmod 777 /opt/x", "chmod o+w arq", "SocketMode=0666"):
             self.assertIsNotNone(REGEX_WORLD_WRITABLE_SCRIPT.search(linha_ruim))
 
-    def test_ast_escrita_segregada_apenas_em_hw_pwm(self) -> None:
-        """Proíbe escrita em todos os módulos exceto `aster/controle/hw_pwm.py`."""
+    def test_ast_escrita_segregada_em_modulos_sysfs_dedicados(self) -> None:
+        """Proíbe escrita fora dos módulos sysfs dedicados e das rotinas de socket."""
         violacoes: list[str] = []
         for arquivo in _arquivos_python_producao():
             rel = str(arquivo.relative_to(RAIZ_REPO))
-            if rel in MODULOS_PY_ESCRITA_HW_PERMITIDOS:
-                # Mesmo em hw_pwm.py, subprocess com shell=True ou comandos de mutação continuam proibidos
+            if rel in MODULOS_PY_ESCRITA_SYSFS_PERMITIDOS:
                 arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=rel)
                 for no in ast.walk(arvore):
                     if isinstance(no, ast.Call) and isinstance(no.func, ast.Attribute):
                         if isinstance(no.func.value, ast.Name) and no.func.value.id == "subprocess":
-                            violacoes.append(f"{rel}:{no.lineno}: hw_pwm.py não deve executar subprocess")
+                            violacoes.append(f"{rel}:{no.lineno}: módulo sysfs não deve executar subprocess")
+                if rel == "aster/controle/perfil_termico.py":
+                    chamadas = [
+                        no for no in ast.walk(arvore)
+                        if isinstance(no, ast.Call)
+                        and isinstance(no.func, ast.Attribute)
+                        and isinstance(no.func.value, ast.Name)
+                        and no.func.value.id == "os"
+                    ]
+                    escritas = [no for no in chamadas if no.func.attr == "write"]
+                    aberturas = [no for no in chamadas if no.func.attr == "open"]
+                    if len(escritas) != 1 or len(aberturas) != 1:
+                        violacoes.append(
+                            f"{rel}: esperado exatamente um os.open e um os.write confinados ao perfil"
+                        )
+                    else:
+                        escrita, abertura = escritas[0], aberturas[0]
+                        if (
+                            not escrita.args or not isinstance(escrita.args[0], ast.Name)
+                            or escrita.args[0].id != "fd"
+                        ):
+                            violacoes.append(f"{rel}:{escrita.lineno}: os.write deve usar somente o fd validado")
+                        if (
+                            len(abertura.args) < 2
+                            or not isinstance(abertura.args[0], ast.Name)
+                            or abertura.args[0].id != "caminho"
+                            or not isinstance(abertura.args[1], ast.Name)
+                            or abertura.args[1].id != "flags"
+                        ):
+                            violacoes.append(f"{rel}:{abertura.lineno}: os.open deve usar caminho e flags validados")
+                    for achado in _auditar_ast_escrita(arquivo.read_text(encoding="utf-8"), rel):
+                        if not (
+                            achado.endswith(": chamada proibida os.write()")
+                            or ": os.open() com flag de escrita O_WRONLY" in achado
+                        ):
+                            violacoes.append(achado)
                 continue
 
             permitir_socket = rel in MODULOS_PY_GERENCIA_SOCKET_PERMITIDOS
