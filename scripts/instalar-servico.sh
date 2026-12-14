@@ -326,10 +326,10 @@ LEGACY_STATEDIR="$LEGACY_PREFIX/share"
 LEGACY_MANIFEST="$LEGACY_STATEDIR/manifest-servico.txt"
 LEGACY_BIN_DAEMON="$LEGACY_BINDIR/nitrofind"
 LEGACY_UNIT_FILE="$RESOLVED_SYSTEMD/nitrofind.service"
-LEGACY_UNIT_BACKUP="${LEGACY_UNIT_FILE}.aster-migration-backup-$$"
-LEGACY_BIN_BACKUP="${LEGACY_BIN_DAEMON}.aster-migration-backup-$$"
-LEGACY_MANIFEST_BACKUP="${LEGACY_MANIFEST}.aster-migration-backup-$$"
-LEGACY_LIB_BACKUP="$LEGACY_PREFIX/.nitrofin-lib-migration-backup-$$"
+LEGACY_UNIT_BACKUP="${LEGACY_UNIT_FILE}.aster-migration-backup-$TXN_TAG"
+LEGACY_BIN_BACKUP="${LEGACY_BIN_DAEMON}.aster-migration-backup-$TXN_TAG"
+LEGACY_MANIFEST_BACKUP="${LEGACY_MANIFEST}.aster-migration-backup-$TXN_TAG"
+LEGACY_LIB_BACKUP="$LEGACY_PREFIX/.nitrofin-lib-migration-backup-$TXN_TAG"
 
 validar_unit_legada() {
     local stop_post
@@ -433,6 +433,21 @@ validar_caminhos_legados() {
         validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup de bibliotecas legadas" 1 || return 1
     fi
     return 0
+}
+
+recusar_backups_legados_preexistentes() {
+    local candidato encontrou=0
+    for candidato in \
+        "${LEGACY_UNIT_FILE}.aster-migration-backup-"* \
+        "${LEGACY_BIN_DAEMON}.aster-migration-backup-"* \
+        "${LEGACY_MANIFEST}.aster-migration-backup-"* \
+        "$LEGACY_PREFIX/.nitrofin-lib-migration-backup-"*; do
+        if [ -e "$candidato" ] || [ -L "$candidato" ]; then
+            echo "Erro: backup Nitrofin de transação anterior encontrado ($candidato); recuperação manual necessária." >&2
+            encontrou=1
+        fi
+    done
+    [ "$encontrou" -eq 0 ]
 }
 
 restaurar_estado_legado() {
@@ -956,6 +971,13 @@ fi
 
 if ! validar_caminhos_instalacao || ! validar_instalacao_aster_existente; then
     echo "Erro: validação prévia falhou; nenhuma instalação foi substituída." >&2
+    exit 1
+fi
+
+# O PID pode ser reutilizado depois de uma interrupção. Recuse qualquer
+# backup de uma execução anterior antes de preparar, mover ou apagar arquivos.
+if ! recusar_backups_legados_preexistentes; then
+    echo "Erro: migração Nitrofin anterior incompleta; nenhuma alteração foi iniciada." >&2
     exit 1
 fi
 
