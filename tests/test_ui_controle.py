@@ -271,6 +271,54 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         self.assertTrue(all(w.get_visible() and w.get_mapped() for w in cartoes))
         self.assertEqual(tuple(janela.cartoes_sensor), cartoes[-3:])
 
+    def test_coleta_nao_alterna_apresentacao_dos_perfis_e_ventoinhas(self):
+        from gi.repository import GLib
+
+        janela = self._janela_com_status_injetado()
+        janela.present()
+        perfil = janela.indicadores_perfil["Desempenho"][0]
+        faixa = perfil.get_parent().get_parent()
+        caixa = janela.cartao_ventoinhas
+        eventos = []
+        widgets = [janela, faixa, caixa, janela.seletor_modo, janela.botao_restaurar_auto,
+                   janela.botao_aplicar_manual, janela.slider_cpu, janela.slider_gpu,
+                   *janela.botoes_modo.values(), *janela.botoes_curva.values(),
+                   *(b for b, _ in janela.indicadores_perfil.values()),
+                   *(rpm for _, _, rpm in janela.canais.values())]
+        for w in widgets:
+            for sinal in ("hide", "unmap", "notify::sensitive", "notify::css-classes",
+                          "notify::opacity", "notify::visible"):
+                w.connect(sinal, lambda obj, *args, nome=sinal: eventos.append((type(obj).__name__, nome)))
+        self.assertTrue(perfil.get_sensitive())
+        # Exceder os antigos 120 ms de atraso + 100 ms da animação de opacidade.
+        provedor = janela.provedor.coletar_snapshot
+        def coleta_lenta():
+            time.sleep(0.26)
+            return provedor.return_value
+
+        provedor.side_effect = coleta_lenta
+        for _ in range(3):
+            janela._ao_temporizador()
+            self.assertFalse(janela._controles_podem_ser_acionados())
+            perfil.emit("clicked")
+            janela.botao_restaurar_auto.emit("clicked")
+            self.assertIsNone(janela._perfil_pendente)
+            janela.area_historico.queue_draw()
+            self._aguardar_coleta(janela)
+            for _ in range(10):
+                GLib.MainContext.default().iteration(False)
+            self.assertTrue(all(w.get_visible() and w.get_mapped() for w in (caixa, faixa, perfil)))
+        provedor.side_effect = None
+        self.assertEqual(eventos[:10], [])
+        janela.cliente_controle.definir_perfil_termico.assert_not_called()
+        self.assertTrue(all(c[0] == "obter_status" for c in janela.cliente_controle.method_calls))
+        janela.cliente_controle.obter_status.side_effect = ServicoIndisponivel("teste")
+        janela._ao_temporizador()
+        self._aguardar_coleta(janela)
+        self.assertFalse(perfil.get_sensitive())
+        self.assertFalse(janela.botao_restaurar_auto.get_sensitive())
+        self.assertTrue(janela.caixa_erro_controle.get_visible())
+
     def test_menu_persiste_na_coleta_mas_acoes_ficam_bloqueadas(self):
         from gi.repository import GLib
 
@@ -285,7 +333,10 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         cartoes = tuple(janela.cartoes_sensor)
         janela._ao_temporizador()
         self.assertTrue(menu.get_visible())
-        self.assertFalse(janela.botoes_modo["max"].get_sensitive())
+        janela.botoes_modo["max"].set_active(True)
+        self.assertTrue(janela.botoes_modo["auto"].get_active())
+        self.assertFalse(janela.botoes_modo["max"].get_active())
+        self.assertTrue(menu.get_visible())
         self.assertFalse(janela._controles_podem_ser_acionados())
         self._aguardar_coleta(janela)
         self.assertTrue(menu.get_visible())

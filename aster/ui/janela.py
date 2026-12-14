@@ -1394,6 +1394,9 @@ class JanelaAster(Adw.ApplicationWindow):
     def _ao_alternar_modo(self, botao: Gtk.CheckButton, chave_modo: str) -> None:
         if self._sincronizando_controles or not botao.get_active():
             return
+        if not self._controles_podem_ser_acionados():
+            self._reverter_selecao(botao, self.botoes_modo.get(self._painel_modo_visivel))
+            return
         self.seletor_modo.popdown()
         self.seletor_modo.set_label(botao.get_label())
         self._painel_modo_visivel = chave_modo
@@ -1410,11 +1413,29 @@ class JanelaAster(Adw.ApplicationWindow):
     def _ao_selecionar_curva(self, botao: Gtk.ToggleButton, preset: str) -> None:
         if self._sincronizando_controles or not botao.get_active():
             return
+        if not self._controles_podem_ser_acionados():
+            anterior = self.botoes_curva.get(self.estado_controle_atual.preset_curva)
+            self._reverter_selecao(botao, anterior)
+            return
         self.definir_curva(preset)
+
+    def _reverter_selecao(self, botao, anterior) -> None:
+        # GTK marca a opção antes de emitir toggled. Não confirmar um clique bloqueado.
+        self._sincronizando_controles = True
+        try:
+            if anterior is None:
+                botao.set_active(False)
+            else:
+                anterior.set_active(True)
+        finally:
+            self._sincronizando_controles = False
 
     def aplicar_estado_controle(self, estado: EstadoControleUI, *, coleta=False) -> None:
         """Reflete um EstadoControleUI imutável nos widgets de controle."""
         anterior = self.estado_controle_atual
+        if coleta and anterior == estado and estado.estado_confirmado and not estado.erro_controle:
+            self._atualizar_sensibilidade_controle()
+            return
         self.estado_controle_atual = estado
         self._atualizar_cabecalho_e_badges()
 
@@ -1556,20 +1577,12 @@ class JanelaAster(Adw.ApplicationWindow):
         )
 
     def _atualizar_sensibilidade_controle(self) -> None:
-        habilitado = self._controles_podem_ser_acionados()
-        # A trava é imediata. Só a transição de opacidade aguarda a coleta breve.
-        if self._coletando and self._status_valido():
-            self.add_css_class("aster-refreshing")
-        else:
-            self.remove_css_class("aster-refreshing")
+        # Durante a leitura, a última confirmação ainda válida mantém a aparência.
+        # O bloqueio de envio é imediato em _controles_podem_ser_acionados e
+        # _executar_acao_controle. Expiração, erro e escritas desabilitam também o GTK.
+        habilitado = (self._coletando or not self._backend_pendente) and self._status_valido()
         if self.seletor_modo is not None:
-            # Desabilitar o MenuButton fecha o popover no GTK. Durante a coleta
-            # só a âncora permanece ativa, nunca os itens que enviam comandos.
-            manter_aberto = (
-                self._coletando and self.seletor_modo.get_popover().get_visible()
-                and self._status_valido()
-            )
-            self.seletor_modo.set_sensitive(habilitado or manter_aberto)
+            self.seletor_modo.set_sensitive(habilitado)
         for botao in self.botoes_modo.values():
             botao.set_sensitive(habilitado)
         for botao in self.botoes_curva.values():
@@ -1583,7 +1596,7 @@ class JanelaAster(Adw.ApplicationWindow):
             self.botao_restaurar_auto.set_sensitive(habilitado)
         perfis = self.estado_atual.perfis if self.estado_atual is not None else None
         permitir_perfis = bool(
-            habilitado and not self._backend_pendente
+            habilitado
             and getattr(self.cliente_controle, "suporta_perfil_termico", False)
             and perfis and perfis.acer_disponivel
             and self.estado_controle_atual.modo == "auto"
