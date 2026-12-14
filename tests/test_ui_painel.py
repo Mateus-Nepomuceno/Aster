@@ -88,7 +88,7 @@ class TesteModeloPainel(unittest.TestCase):
         estado = construir_estado_painel(snap)
 
         self.assertTrue(estado.perfis.tem_conflito)
-        self.assertEqual(estado.perfis.acer_ativo, "Turbo")
+        self.assertEqual(estado.perfis.acer_ativo, "Desempenho")
         self.assertEqual(estado.perfis.sistema_ativo, "Economia de energia")
         self.assertIn("TuneD", estado.perfis.conflito_texto or "")
         self.assertIn("Acer", estado.perfis.conflito_texto or "")
@@ -257,6 +257,12 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
             self.assertIs(janela.grupo_historico.get_parent(), janela.coluna_secundaria)
             self.assertIs(janela.grupo_perfis.get_parent(), janela.coluna_secundaria)
             self.assertFalse(janela.detalhes_expander.get_expanded())
+            self.assertEqual(janela.titulo_janela.get_subtitle(), "")
+            self.assertIs(janela.grupo_bateria.get_parent(), janela.painel_detalhes)
+            self.assertIs(janela.grupo_equipamento.get_parent(), janela.painel_detalhes)
+            self.assertFalse(janela.leitura_expander.get_expanded())
+            self.assertEqual(janela.valor_bateria_saude.get_label(), "92%")
+            self.assertEqual(janela.valor_bateria_potencia.get_label(), "14,2 W")
             self.assertTrue(janela.botoes_tema["sistema"].get_active())
             self.assertTrue(janela.botoes_tema["claro"].get_can_focus())
             self.assertTrue(janela.botoes_tema["escuro"].get_can_focus())
@@ -384,6 +390,13 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
                     self.assertTrue(janela.botoes_tema["sistema"].get_active())
                     self.assertEqual(set(janela.botoes_tema), {"sistema", "claro", "escuro"})
                     self.assertIsNotNone(janela.banner_marca)
+                    self.assertEqual(len(janela.indicadores_perfil), 5)
+                    for botao, _chave in janela.indicadores_perfil.values():
+                        self.assertIsInstance(botao, self.Gtk.Button)
+                        self.assertFalse(
+                            botao.get_sensitive(),
+                            "Perfis devem permanecer bloqueados em dados simulados.",
+                        )
                 finally:
                     janela.destroy()
 

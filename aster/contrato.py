@@ -16,12 +16,12 @@ OrigemDados = Literal["real", "simulado"]
 ModoVentoinha = Literal["auto", "max", "custom"]
 
 ROTULOS_PERFIL_TERMICO: dict[str, str] = {
-    "low-power": "Econômico",
+    "low-power": "Economia",
     "cool": "Frio",
     "quiet": "Silencioso",
     "balanced": "Equilibrado",
-    "balanced-performance": "Desempenho",
-    "performance": "Turbo",
+    "balanced-performance": "Equilibrado +",
+    "performance": "Desempenho",
     "custom": "Personalizado",
 }
 

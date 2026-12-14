@@ -326,6 +326,33 @@ togglebutton:focus-visible {
   padding: 0;
   min-height: 62px;
 }
+.aster-details-expander {
+  border-radius: 1.1em;
+}
+.aster-details-panel {
+  padding: 1.2em 1.4em;
+  border: 1px solid alpha(currentColor, 0.14);
+  border-radius: 1.1em;
+  background-color: @card_bg_color;
+}
+.aster-detail-column {
+  background: transparent;
+}
+.aster-detail-column list.boxed-list {
+  background: transparent;
+  box-shadow: none;
+}
+.aster-detail-column row {
+  min-height: 48px;
+  padding: 0;
+  border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+.aster-detail-column row:last-child {
+  border-bottom: none;
+}
+.aster-detail-value {
+  font-weight: 500;
+}
 .aster-fan-card .aster-metric-value {
   font-size: 1.52em;
 }

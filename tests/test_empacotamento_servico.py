@@ -176,7 +176,7 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         for diretiva in (
             "Group=wheel",
             "ProtectSystem=strict",
-            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster",
+            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster -/sys/firmware/acpi/platform_profile",
             "ProtectHome=yes",
             "PrivateTmp=yes",
             "ProtectKernelModules=yes",

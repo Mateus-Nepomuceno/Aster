@@ -112,6 +112,18 @@ def executar_acao_validada(
         raise RuntimeError("Ação bloqueada: o serviço real não confirmou um estado ativo.")
 
     resultado = getattr(cliente, metodo)(*argumentos)
+    if metodo == "definir_perfil_termico":
+        # O destaque só deve mudar depois de uma nova leitura do valor efetivo do driver.
+        snapshot = provedor.coletar_snapshot()
+        telemetria = construir_estado_painel(snapshot)
+        if not telemetria_termica_valida(telemetria):
+            raise RuntimeError(
+                "Perfil enviado, mas a leitura térmica posterior não pôde ser confirmada."
+            )
+        if snapshot.perfil_termico.ativo != argumentos[0]:
+            raise RuntimeError(
+                "O firmware não confirmou o perfil solicitado na leitura posterior."
+            )
     resultado_ui = construir_estado_controle(resultado)
     if (
         resultado.origem != "real"

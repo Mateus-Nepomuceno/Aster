@@ -38,6 +38,7 @@ class ClienteControleSocket:
         else:
             self.socket_path = Path(os.environ.get("ASTER_SOCKET") or SOCKET_PADRAO)
         self.timeout = float(timeout)
+        self._suporta_perfil_termico = False
 
     def _enviar(self, cmd: str, args: dict | None = None) -> dict:
         if cmd not in COMANDOS_SOCKET_PERMITIDOS:
@@ -111,11 +112,22 @@ class ClienteControleSocket:
         """Retorna True se o serviço está ativo (inclusive quando responde acesso negado)."""
         try:
             dados = self._enviar("ping")
+            self._suporta_perfil_termico = (
+                isinstance(dados.get("recursos"), list)
+                and "perfil-termico-acer" in dados["recursos"]
+            )
             return bool(dados.get("versao"))
         except AcessoNegadoControle:
+            self._suporta_perfil_termico = False
             return True
         except (ServicoIndisponivel, ErroControle):
+            self._suporta_perfil_termico = False
             return False
+
+    @property
+    def suporta_perfil_termico(self) -> bool:
+        """Capability anunciada pelo ping do daemon conectado, sem tentativa de comando."""
+        return self._suporta_perfil_termico
 
     def obter_status(self) -> EstadoControleVentoinhas:
         return EstadoControleVentoinhas.from_dict(self._enviar("status"))
@@ -155,3 +167,8 @@ class ClienteControleSocket:
 
     def restaurar_automatico(self) -> EstadoControleVentoinhas:
         return EstadoControleVentoinhas.from_dict(self._enviar("restore_auto"))
+
+    def definir_perfil_termico(self, perfil: str) -> EstadoControleVentoinhas:
+        return EstadoControleVentoinhas.from_dict(
+            self._enviar("set_thermal_profile", {"perfil": perfil})
+        )
