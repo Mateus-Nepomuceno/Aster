@@ -18,5 +18,5 @@ O modo automático devolve o controle ao firmware. Use **Restaurar automático**
 
 - A GPU dedicada pode suspender-se para economizar energia. O Aster não a acorda nem apresenta uma temperatura antiga como atual.
 - Secure Boot e o driver nativo `acer_wmi` devem permanecer ativos. O Aster não usa acesso direto ao controlador embarcado.
-- A única combinação de hardware/sistema documentada está em [Compatibilidade](compatibilidade-hardware-os.md). O ensaio curto de Máximo não valida os modos manual ou curva nem uso prolongado.
+- A única combinação de hardware/sistema documentada está em [Compatibilidade](compatibilidade-hardware-os.md). Compatibilidade de leitura não comprova segurança de outros modos de controle nem uso prolongado.
 - O instalador de usuário não instala nem inicia o serviço. O serviço é opcional para monitoramento; controles físicos exigem uma instalação administrativa separada.

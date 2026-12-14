@@ -4,7 +4,7 @@ Esta tabela descreve somente combinações com evidência disponível. A interfa
 
 | Hardware e sistema | O que foi observado | Limites |
 |---|---|---|
-| Acer Nitro AN515-58 com Bluefin LTS 10 | Leitura local de sensores e ventoinhas. Há relato de um ensaio de Máximo por 5 segundos, com aumento de RPM e retorno ao automático. | É a única combinação documentada. O ensaio curto não valida controle manual, curvas nem uso prolongado. A variante exata da imagem Bluefin não foi registrada. |
+| Acer Nitro AN515-58 com Bluefin LTS 10 | Leitura local de sensores e ventoinhas. | É a única combinação documentada. A leitura de sensores não valida os modos de controle físico nem o uso prolongado. |
 | Outros modelos Acer, outras distribuições ou versões do Bluefin | Sem validação suficiente. | Suporte não declarado; nomes de modelo ou base de pacotes parecidos não garantem os mesmos sensores e controles. |
 
 ## Leituras indisponíveis
