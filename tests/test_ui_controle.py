@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
+from unittest.mock import Mock, patch
 import time
 
 from aster.controle_contrato import (
@@ -191,6 +193,196 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
             intervalo_segundos=0,
             cliente_controle=cliente_controle,
         )
+
+    def _janela_com_status_injetado(self):
+        from aster.ui.janela import JanelaAster
+
+        # Apenas objetos em memória. Nenhum adaptador, socket ou serviço.
+        provedor = Mock(spec=["coletar_snapshot"])
+        provedor.coletar_snapshot.return_value = replace(
+            ProvedorFicticio("gpu_suspensa").coletar_snapshot(), origem="real",
+        )
+        cliente = Mock(spec=["obter_status", "definir_perfil_termico", "suporta_perfil_termico"])
+        cliente.suporta_perfil_termico = True
+        cliente.obter_status.return_value = EstadoControleVentoinhas(
+            servico_ativo=True, origem="real",
+        )
+        cliente.definir_perfil_termico.return_value = cliente.obter_status.return_value
+        janela = JanelaAster(
+            application=self.app, provedor=provedor, cliente_controle=cliente,
+            intervalo_segundos=0, iniciar_servico_ao_abrir=False,
+        )
+        self.addCleanup(janela.destroy)
+        self._aguardar_coleta(janela)
+        return janela
+
+    def test_historico_fixo_de_cinco_minutos(self):
+        janela = self._janela_com_status_injetado()
+        self.assertEqual(janela.eixo_historico.get_text(), "Há 5 min")
+        self.assertIsNone(janela.grupo_historico.get_header_suffix())
+        with patch("aster.ui.janela.time.time", return_value=1000):
+            janela._amostras_historico.clear()
+            janela._amostras_historico.extend([(699, {"cpu": 80}), (700, {"cpu": 52}), (999, {"cpu": 54})])
+            janela._atualizar_resumo_historico()
+            self.assertEqual([ts for ts, _ in janela._amostras_periodo()], [700, 999])
+            self.assertIn("52–54", janela.resumo_historico.get_text())
+
+    def test_cartoes_mapeados_durante_coleta_grafico_e_perfil(self):
+        from gi.repository import GLib
+
+        janela = self._janela_com_status_injetado()
+        janela.present()
+        contexto = GLib.MainContext.default()
+        cartoes = (janela.grupo_sensores, janela.cartao_ventoinhas, janela.grupo_historico,
+                   janela.area_historico, janela.grupo_perfis, *janela.cartoes_sensor)
+        eventos = []
+        for widget in cartoes:
+            self.assertTrue(widget.get_mapped())
+            for sinal in ("unmap", "hide"):
+                widget.connect(sinal, lambda w, evento=sinal: eventos.append(evento))
+
+        provedor = janela.provedor.coletar_snapshot
+        completo = provedor.return_value
+        parcial = replace(completo, sensores=tuple(s for s in completo.sensores if s.chave != "cpu"))
+        # Exercita a fonte GLib de atualização enquanto o GTK processa frames.
+        inicial = provedor.call_count
+        timer = GLib.timeout_add(40, janela._ao_temporizador)
+        try:
+            limite = time.monotonic() + 2
+            while provedor.call_count < inicial + 3 and time.monotonic() < limite:
+                contexto.iteration(False)
+                time.sleep(0.002)
+        finally:
+            GLib.source_remove(timer)
+        self._aguardar_coleta(janela)
+        self.assertGreaterEqual(provedor.call_count, inicial + 3)
+        for snapshot in (completo, parcial, completo):
+            provedor.return_value = snapshot
+            janela._ao_temporizador()
+            self._aguardar_coleta(janela)
+            janela.area_historico.queue_draw()
+            for _ in range(8):
+                contexto.iteration(False)
+            cpu = janela._sensores_ui["cpu"][2]
+            self.assertEqual(cpu.get_text() == "Indisponível", snapshot is parcial)
+        janela.indicadores_perfil["Desempenho"][0].emit("clicked")
+        self._aguardar_coleta(janela)
+        self.assertEqual(eventos, [])
+        self.assertTrue(all(w.get_visible() and w.get_mapped() for w in cartoes))
+        self.assertEqual(tuple(janela.cartoes_sensor), cartoes[-3:])
+
+    def test_coleta_nao_alterna_apresentacao_dos_perfis_e_ventoinhas(self):
+        from gi.repository import GLib
+
+        janela = self._janela_com_status_injetado()
+        janela.present()
+        perfil = janela.indicadores_perfil["Desempenho"][0]
+        faixa = perfil.get_parent().get_parent()
+        caixa = janela.cartao_ventoinhas
+        eventos = []
+        widgets = [janela, faixa, caixa, janela.seletor_modo, janela.botao_restaurar_auto,
+                   janela.botao_aplicar_manual, janela.slider_cpu, janela.slider_gpu,
+                   *janela.botoes_modo.values(), *janela.botoes_curva.values(),
+                   *(b for b, _ in janela.indicadores_perfil.values()),
+                   *(rpm for _, _, rpm in janela.canais.values())]
+        for w in widgets:
+            for sinal in ("hide", "unmap", "notify::sensitive", "notify::css-classes",
+                          "notify::opacity", "notify::visible"):
+                w.connect(sinal, lambda obj, *args, nome=sinal: eventos.append((type(obj).__name__, nome)))
+        self.assertTrue(perfil.get_sensitive())
+        # Exceder os antigos 120 ms de atraso + 100 ms da animação de opacidade.
+        provedor = janela.provedor.coletar_snapshot
+        def coleta_lenta():
+            time.sleep(0.26)
+            return provedor.return_value
+
+        provedor.side_effect = coleta_lenta
+        for _ in range(3):
+            janela._ao_temporizador()
+            self.assertFalse(janela._controles_podem_ser_acionados())
+            perfil.emit("clicked")
+            janela.botao_restaurar_auto.emit("clicked")
+            self.assertIsNone(janela._perfil_pendente)
+            janela.area_historico.queue_draw()
+            self._aguardar_coleta(janela)
+            for _ in range(10):
+                GLib.MainContext.default().iteration(False)
+            self.assertTrue(all(w.get_visible() and w.get_mapped() for w in (caixa, faixa, perfil)))
+        provedor.side_effect = None
+        self.assertEqual(eventos[:10], [])
+        janela.cliente_controle.definir_perfil_termico.assert_not_called()
+        self.assertTrue(all(c[0] == "obter_status" for c in janela.cliente_controle.method_calls))
+        janela.cliente_controle.obter_status.side_effect = ServicoIndisponivel("teste")
+        janela._ao_temporizador()
+        self._aguardar_coleta(janela)
+        self.assertFalse(perfil.get_sensitive())
+        self.assertFalse(janela.botao_restaurar_auto.get_sensitive())
+        self.assertTrue(janela.caixa_erro_controle.get_visible())
+
+    def test_menu_persiste_na_coleta_mas_acoes_ficam_bloqueadas(self):
+        from gi.repository import GLib
+
+        janela = self._janela_com_status_injetado()
+        janela.present()
+        contexto = GLib.MainContext.default()
+        while contexto.pending():
+            contexto.iteration(False)
+        menu = janela.seletor_modo.get_popover()
+        janela.seletor_modo.popup()
+        self.assertTrue(menu.get_visible())
+        cartoes = tuple(janela.cartoes_sensor)
+        janela._ao_temporizador()
+        self.assertTrue(menu.get_visible())
+        janela.botoes_modo["max"].set_active(True)
+        self.assertTrue(janela.botoes_modo["auto"].get_active())
+        self.assertFalse(janela.botoes_modo["max"].get_active())
+        self.assertTrue(menu.get_visible())
+        self.assertFalse(janela._controles_podem_ser_acionados())
+        self._aguardar_coleta(janela)
+        self.assertTrue(menu.get_visible())
+        self.assertEqual(cartoes, tuple(janela.cartoes_sensor))
+        janela.botoes_modo["manual"].set_active(True)
+        janela.slider_cpu.set_value(65)
+        janela._ao_temporizador()
+        self._aguardar_coleta(janela)
+        self.assertTrue(janela.painel_manual.get_visible())
+        self.assertEqual(janela.slider_cpu.get_value(), 65)
+        janela.cliente_controle.obter_status.side_effect = ServicoIndisponivel("teste")
+        janela._ao_temporizador()
+        self._aguardar_coleta(janela)
+        self.assertFalse(janela.seletor_modo.get_sensitive())
+        self.assertFalse(janela.botao_aplicar_manual.get_sensitive())
+
+    def test_perfil_recusado_ou_expirado_preserva_destaque_e_aviso(self):
+        janela = self._janela_com_status_injetado()
+        pedido = janela.indicadores_perfil["Desempenho"][0]
+        ativo = janela.indicadores_perfil["Equilibrado"][0]
+        for erro in (None, TimeoutError()):
+            janela.cliente_controle.definir_perfil_termico.side_effect = erro
+            pedido.emit("clicked")
+            self._aguardar_coleta(janela)
+            self.assertFalse(janela._controles_podem_ser_acionados())
+            janela.atualizar_agora()
+            self._aguardar_coleta(janela)
+            self.assertTrue(ativo.has_css_class("active-profile"))
+            self.assertFalse(pedido.has_css_class("active-profile"))
+            self.assertIn("não confirmado", janela.aviso_perfil.get_label())
+            self.assertIn("Equilibrado", janela.aviso_perfil.get_label())
+            if erro:
+                self.assertIn("Tempo de espera", janela.aviso_perfil.get_label())
+
+    def test_gpu_volta_na_proxima_amostra_sem_recriar_medidor(self):
+        janela = self._janela_com_status_injetado()
+        cartao, _, valor, _, detalhe = janela._sensores_ui["gpu"]
+        self.assertEqual(detalhe.get_text(), "GPU suspensa")
+        janela.provedor.coletar_snapshot.return_value = replace(
+            ProvedorFicticio("normal").coletar_snapshot(), origem="real",
+        )
+        janela.atualizar_agora()
+        self._aguardar_coleta(janela)
+        self.assertIs(cartao, janela._sensores_ui["gpu"][0])
+        self.assertEqual(valor.get_text(), "59 °C")
+        self.assertFalse(detalhe.get_visible())
 
     def test_todos_os_cinco_cenarios_ficticios_instanciam_sem_erro(self):
         for cenario in CENARIOS_CONTROLE_FICTICIO:

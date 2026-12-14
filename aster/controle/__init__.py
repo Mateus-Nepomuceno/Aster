@@ -20,12 +20,14 @@ from .hw_pwm import (
     percentual_para_pwm,
     pwm_para_percentual,
 )
+from .perfil_termico import ControladorPerfilTermicoAcer
 
 __all__ = [
     "ARQUIVOS_PWM_AUTORIZADOS",
     "AvaliadorCanalCurva",
     "ClienteControleSocket",
     "ControladorPwmAcer",
+    "ControladorPerfilTermicoAcer",
     "ControladorVentoinhas",
     "DecisaoTermica",
     "EstadoBrutoPwm",

@@ -176,7 +176,7 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         for diretiva in (
             "Group=wheel",
             "ProtectSystem=strict",
-            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster",
+            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster -/sys/firmware/acpi/platform_profile",
             "ProtectHome=yes",
             "PrivateTmp=yes",
             "ProtectKernelModules=yes",
@@ -208,6 +208,52 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         restantes_sd = list(self.systemd_dir.rglob("*")) if self.systemd_dir.exists() else []
         self.assertEqual(restantes_prefix, [], f"Resíduos no prefixo: {restantes_prefix}")
         self.assertEqual(restantes_sd, [], f"Resíduos no systemd-dir: {restantes_sd}")
+
+    def test_update_aceita_unit_aster_anterior_conhecida(self):
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+
+        unit = self.systemd_dir / "asterd.service"
+        texto = unit.read_text(encoding="utf-8")
+        linha_atual = "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster -/sys/firmware/acpi/platform_profile"
+        linha_anterior = "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster"
+        self.assertEqual(texto.count(linha_atual), 1)
+        unit.write_text(texto.replace(linha_atual, linha_anterior), encoding="utf-8")
+
+        atualizado = self._rodar("--update", *argumentos)
+
+        self.assertEqual(atualizado.returncode, 0, atualizado.stderr)
+        self.assertIn("Serviço asterd (update) preparado", atualizado.stdout)
+        self.assertIn(linha_atual, unit.read_text(encoding="utf-8"))
+
+    def test_update_recusa_unit_aster_customizada_sem_alterar_arquivos(self):
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+
+        unit = self.systemd_dir / "asterd.service"
+        binario = self.prefix / "bin" / "asterd"
+        texto_customizado = unit.read_text(encoding="utf-8").replace(
+            "RestartSec=3\n", "RestartSec=3\nExecStartPre=/bin/true\n"
+        )
+        unit.write_text(texto_customizado, encoding="utf-8")
+        binario_antes = binario.read_bytes()
+
+        atualizado = self._rodar("--update", *argumentos)
+
+        self.assertNotEqual(atualizado.returncode, 0)
+        self.assertIn("instalação Aster existente incompleta ou divergente", atualizado.stderr)
+        self.assertEqual(unit.read_text(encoding="utf-8"), texto_customizado)
+        self.assertEqual(binario.read_bytes(), binario_antes)
 
     def test_update_falha_migracao_restaura_aster_apos_confirmar_legado(self):
         """Falha simulada no reload da migração não pode perder o backup Aster."""

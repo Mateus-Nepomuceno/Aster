@@ -42,6 +42,7 @@ from ..controle_contrato import (
 )
 from .curva import MotorCurvaTermica
 from .hw_pwm import ControladorPwmAcer
+from .perfil_termico import ControladorPerfilTermicoAcer
 
 GRUPOS_AUTORIZADOS_PADRAO: tuple[str, ...] = ("wheel", "nitrofin")
 LIMIAR_SUSPENSAO_PADRAO_S = 5.0
@@ -638,6 +639,7 @@ class ServidorSocketAsterd:
     ) -> None:
         self.socket_path = Path(socket_path)
         self.controlador = controlador
+        self.controlador_perfil = ControladorPerfilTermicoAcer(controlador.sys_root)
         self.grupos_autorizados = tuple(grupos_autorizados)
         self.uids_autorizados = tuple(uids_autorizados)
         self.intervalo_ciclo_s = max(0.05, float(intervalo_ciclo_s))
@@ -726,6 +728,7 @@ class ServidorSocketAsterd:
                     "data": {
                         "versao": VERSAO_CONTRATO_CONTROLE,
                         "somente_leitura": False,
+                        "recursos": ["perfil-termico-acer"],
                     },
                 }
             if cmd == "status":
@@ -749,6 +752,23 @@ class ServidorSocketAsterd:
                     curvas=args.get("curvas"),
                 )
                 return {"ok": True, "data": estado.to_dict()}
+            if cmd == "set_thermal_profile":
+                if set(args) != {"perfil"}:
+                    raise ComandoInvalidoControle(
+                        "set_thermal_profile exige somente o parâmetro 'perfil'."
+                    )
+                if self.controlador.origem != "real":
+                    raise ComandoInvalidoControle(
+                        "Alteração de perfil térmico bloqueada em modo simulado."
+                    )
+                with self.controlador._lock:
+                    estado = self.controlador.obter_status()
+                    if not estado.servico_ativo or estado.modo != "auto":
+                        raise ComandoInvalidoControle(
+                            "Restaure o controle automático das ventoinhas antes de alterar o perfil Acer."
+                        )
+                    self.controlador_perfil.definir(args["perfil"])
+                    return {"ok": True, "data": self.controlador.obter_status().to_dict()}
         except ComandoInvalidoControle as exc:
             return {"ok": False, "codigo": "comando_invalido", "erro": str(exc)}
         except ErroControle as exc:

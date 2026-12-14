@@ -28,4 +28,4 @@
 - **Nina (Coordenação, contrato e empacotamento)**: `docs/`, `aster/__init__.py`, `aster/contrato.py`, `aster/ficticio.py`, `packaging/`, `scripts/`, `pyproject.toml`, `README.md`, `CONTRIBUTING.md`.
 - **Davi (Camada Linux e TuneD)**: `aster/adaptador/` e `tests/test_adaptador_*.py`.
 - **Elisa (Painel GNOME GTK 4 + libadwaita em pt-BR)**: `aster/ui/` e `tests/test_ui_*.py`.
-- **Hugo (Testes independentes de falhas, permissões e reversão)**: `tests/seguranca/` e `docs/validacao-ciclo-1.md`.
+- **Hugo (Testes independentes de falhas, permissões e reversão)**: `tests/seguranca/`.
