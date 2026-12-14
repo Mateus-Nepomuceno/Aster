@@ -372,7 +372,7 @@ validar_unit_legada() {
 }
 
 validar_caminhos_legados() {
-    local par
+    local par arvore=0
     for par in "$LEGACY_PREFIX" "$LEGACY_BINDIR" "$LEGACY_BIN_DAEMON" \
                "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE" \
                "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
@@ -380,11 +380,28 @@ validar_caminhos_legados() {
             return 1
         fi
     done
-    validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1
+    if [ -d "$LEGACY_LIBDIR" ]; then
+        validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1 || return 1
+        arvore=1
+    fi
+    if [ -d "$LEGACY_LIB_BACKUP" ]; then
+        validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup de bibliotecas legadas" 1 || return 1
+        arvore=1
+    fi
+    [ "$arvore" -eq 1 ]
 }
 
 restaurar_estado_legado() {
     restaurar_estado_systemd nitrofind.service "$LEGACY_PREV_ENABLED" "$LEGACY_PREV_ACTIVE"
+}
+
+validar_legado_restaurado() {
+    [ -f "$LEGACY_UNIT_FILE" ] && [ ! -L "$LEGACY_UNIT_FILE" ] && \
+    [ -f "$LEGACY_BIN_DAEMON" ] && [ -x "$LEGACY_BIN_DAEMON" ] && [ ! -L "$LEGACY_BIN_DAEMON" ] && \
+    [ -f "$LEGACY_MANIFEST" ] && [ ! -L "$LEGACY_MANIFEST" ] && \
+    [ -d "$LEGACY_LIBDIR/nitrofin" ] && [ ! -L "$LEGACY_LIBDIR/nitrofin" ] && \
+    cmp -s "$LEGACY_MANIFEST" <(printf '%s\n' "$LEGACY_BIN_DAEMON" "$LEGACY_UNIT_FILE" "$LEGACY_LIBDIR") && \
+    validar_unit_legada && validar_caminhos_legados
 }
 
 restaurar_estado_aster() {
@@ -506,6 +523,11 @@ migrate_legacy_service() {
        ! validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup legado antes da remoção" 1; then
         echo "Erro: backups legados não passaram na validação final; estão preservados em $LEGACY_PREFIX e $RESOLVED_SYSTEMD." >&2
         return 1
+    fi
+    # Em update, a instalação Aster anterior ainda pode ser necessária se o
+    # chamador decidir reverter a publicação após esta migração.
+    if [ "$ACTION" = "update" ]; then
+        return 0
     fi
     if ! rm -f -- "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" || \
        ! rm -rf -- "$LEGACY_LIB_BACKUP"; then
@@ -773,6 +795,9 @@ publicar_artefatos() {
         fi
         ASTER_START_ATTEMPTED=0
     fi
+    if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        return 0
+    fi
     if ! rm -rf -- "$BACKUP_PACKAGE" || \
        ! rm -f -- "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST"; then
         echo "Aviso: Aster foi publicado, mas backups da versão anterior permanecem para remoção manual." >&2
@@ -878,7 +903,35 @@ if ! publicar_artefatos; then
 fi
 
 if ! migrate_legacy_service; then
+    if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+        if ! validar_legado_restaurado; then
+            echo "Erro crítico: migração falhou e o legado não foi confirmado em seu layout original; instalação Aster nova e backups anteriores preservados para recuperação manual." >&2
+            exit 1
+        fi
+        if ! rollback_instalacao; then
+            echo "Erro crítico: legado preservado, mas rollback Aster incompleto; ambos os conjuntos de artefatos foram preservados onde possível." >&2
+            exit 1
+        fi
+        echo "Erro: migração Nitrofin falhou; legado confirmado e versão Aster anterior restaurada." >&2
+    fi
     exit 1
+fi
+
+# Confirmação da migração é o ponto de commit da transação. Só agora é seguro
+# descartar os backups de ambas as instalações.
+if [ "$ACTION" = "update" ] && [ "$NO_SYSTEMD" -eq 0 ]; then
+    if ! validar_caminhos_legados || \
+       { [ -e "$LEGACY_LIB_BACKUP" ] && ! validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup legado" 1; }; then
+        echo "Aviso: migração concluída, mas os backups não passaram na validação de limpeza; ambos permanecem para remoção manual." >&2
+        exit 1
+    fi
+    if ! rm -rf -- "$BACKUP_PACKAGE" || \
+       ! rm -f -- "$BACKUP_DAEMON" "$BACKUP_UNIT" "$BACKUP_MANIFEST" || \
+       ! rm -f -- "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" || \
+       ! rm -rf -- "$LEGACY_LIB_BACKUP"; then
+        echo "Aviso: migração concluída, mas backups anteriores permanecem parcialmente para remoção manual." >&2
+        exit 1
+    fi
 fi
 
 limpar_staging

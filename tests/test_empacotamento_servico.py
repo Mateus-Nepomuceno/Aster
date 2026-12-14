@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import os
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -206,6 +207,141 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         restantes_sd = list(self.systemd_dir.rglob("*")) if self.systemd_dir.exists() else []
         self.assertEqual(restantes_prefix, [], f"Resíduos no prefixo: {restantes_prefix}")
         self.assertEqual(restantes_sd, [], f"Resíduos no systemd-dir: {restantes_sd}")
+
+    def test_update_falha_migracao_restaura_aster_apos_confirmar_legado(self):
+        """Falha simulada no reload da migração não pode perder o backup Aster."""
+        repo = self.base / "fixture-repo"
+        (repo / "scripts").mkdir(parents=True)
+        shutil.copytree(REPO_ROOT / "aster", repo / "aster")
+        shutil.copytree(REPO_ROOT / "packaging", repo / "packaging")
+
+        fake_systemd = self.base / "fake-systemd"
+        fake_systemd.mkdir()
+        fake_bin = self.base / "fake-bin"
+        fake_bin.mkdir()
+        fake_systemctl = fake_bin / "systemctl"
+        fake_systemctl.write_text(
+            """#!/usr/bin/env python3
+import json, os, sys
+state_path = os.environ['FAKE_SYSTEMCTL_STATE']
+with open(state_path, encoding='utf-8') as stream:
+    state = json.load(stream)
+cmd = sys.argv[1]
+unit = sys.argv[2] if len(sys.argv) > 2 else ''
+if cmd == 'is-enabled':
+    print(state['legacy_enabled'] if unit == 'nitrofind.service' else state['aster_enabled'])
+elif cmd == 'is-active':
+    print(state['legacy_active'] if unit == 'nitrofind.service' else state['aster_active'])
+elif cmd in ('stop', 'start'):
+    key = 'legacy_active' if unit == 'nitrofind.service' else 'aster_active'
+    state[key] = 'inactive' if cmd == 'stop' else 'active'
+elif cmd in ('disable', 'enable'):
+    unit = sys.argv[-1]
+    key = 'legacy_enabled' if unit == 'nitrofind.service' else 'aster_enabled'
+    state[key] = 'disabled' if cmd == 'disable' else 'enabled'
+elif cmd == 'daemon-reload':
+    state['reloads'] += 1
+    with open(state_path, 'w', encoding='utf-8') as stream:
+        json.dump(state, stream)
+    raise SystemExit(1 if state['reloads'] == 2 else 0)
+else:
+    raise SystemExit('unexpected fake systemctl command: ' + ' '.join(sys.argv[1:]))
+with open(state_path, 'w', encoding='utf-8') as stream:
+    json.dump(state, stream)
+""",
+            encoding="utf-8",
+        )
+        fake_systemctl.chmod(0o755)
+
+        # Test-only rewrite confines all service paths and mocked systemd calls
+        # to TemporaryDirectory while retaining the production transaction flow.
+        script = (REPO_ROOT / "scripts" / "instalar-servico.sh").read_text(encoding="utf-8")
+        script = script.replace('SYSTEMCTL_BIN="/usr/bin/systemctl"', f'SYSTEMCTL_BIN="{fake_systemctl}"')
+        script = script.replace('if [ "$RESOLVED_SYSTEMD" != "/etc/systemd/system" ]; then',
+                                f'if [ "$RESOLVED_SYSTEMD" != "{fake_systemd}" ]; then')
+        script = script.replace(
+            'if [ "$NO_SYSTEMD" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && \\\n   [ "$RESOLVED_PREFIX" != "/var/opt/aster" ]; then',
+            'if false; then',
+        )
+        script = script.replace('LEGACY_PREFIX="/var/opt/nitrofin"', f'LEGACY_PREFIX="{self.base / "legacy-nitrofin"}"')
+        script = script.replace('exec python3 -B -m aster.controle.daemon "\\$@"', 'exit 0')
+        script = script.replace('EXIGIR_ROOT=1', 'EXIGIR_ROOT=0')
+        script = script.replace('exigir_root=1', 'exigir_root=0')
+        script = script.replace('"$par" 1;', '"$par" 0;')
+        script = script.replace('"bibliotecas legadas" 1', '"bibliotecas legadas" 0')
+        script = script.replace('"backup de bibliotecas legadas" 1', '"backup de bibliotecas legadas" 0')
+        script = script.replace('"backup legado antes da remoção" 1', '"backup legado antes da remoção" 0')
+        script = script.replace(
+            'if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 1 ]; then',
+            'if false; then',
+        )
+        script = script.replace(
+            'if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$EUID" -ne 0 ]; then',
+            'if false; then',
+        )
+        fixture_script = repo / "scripts" / "instalar-servico.sh"
+        fixture_script.write_text(script, encoding="utf-8")
+        fixture_script.chmod(0o755)
+
+        instalado = self._rodar(
+            "--prefix", str(self.prefix), "--systemd-dir", str(fake_systemd), "--no-systemd"
+        )
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        marcador_aster = self.prefix / "bin" / "asterd"
+        marcador_aster.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        marcador_aster.chmod(0o755)
+
+        legacy_prefix = self.base / "legacy-nitrofin"
+        legacy_bin = legacy_prefix / "bin" / "nitrofind"
+        legacy_manifest = legacy_prefix / "share" / "manifest-servico.txt"
+        legacy_lib = legacy_prefix / "lib" / "nitrofin"
+        legacy_bin.parent.mkdir(parents=True)
+        legacy_manifest.parent.mkdir(parents=True)
+        legacy_lib.mkdir(parents=True)
+        legacy_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        legacy_bin.chmod(0o755)
+        (legacy_lib / "old-module.py").write_text("# legacy fixture\n", encoding="utf-8")
+        legacy_unit = fake_systemd / "nitrofind.service"
+        legacy_unit.write_text(
+            "\n".join((
+                "[Unit]", "Description=Nitrofin — serviço mínimo de controle seguro de ventoinhas (Acer Nitro AN515-58)",
+                "After=multi-user.target", "ConditionPathExists=/sys/devices/platform/acer-wmi", "",
+                "[Service]", "Type=simple", "Group=wheel",
+                f"ExecStart={legacy_bin} --socket /run/nitrofin/nitrofind.sock",
+                f"ExecStopPost={legacy_bin} --restore-auto", "Restart=on-failure", "RestartSec=3",
+                "RuntimeDirectory=nitrofin", "RuntimeDirectoryMode=0750", "UMask=0007",
+                "ProtectSystem=strict", "ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin",
+                "ProtectHome=yes", "PrivateTmp=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
+                "ProtectControlGroups=yes", "NoNewPrivileges=yes", "CapabilityBoundingSet=",
+                "RestrictAddressFamilies=AF_UNIX", "LockPersonality=yes", "MemoryDenyWriteExecute=yes", "",
+                "[Install]", "WantedBy=multi-user.target",
+            )) + "\n", encoding="utf-8"
+        )
+        legacy_manifest.write_text(
+            f"{legacy_bin}\n{legacy_unit}\n{legacy_prefix / 'lib'}\n", encoding="utf-8"
+        )
+        estado = self.base / "systemctl-state.json"
+        estado.write_text(
+            '{"legacy_enabled":"enabled","legacy_active":"active",'
+            '"aster_enabled":"disabled","aster_active":"inactive","reloads":0}',
+            encoding="utf-8",
+        )
+
+        resultado = subprocess.run(
+            ["bash", str(fixture_script), "--update", "--prefix", str(self.prefix),
+             "--systemd-dir", str(fake_systemd)],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "FAKE_SYSTEMCTL_STATE": str(estado)},
+        )
+
+        self.assertNotEqual(resultado.returncode, 0, resultado.stdout)
+        self.assertIn("legado confirmado", resultado.stderr)
+        self.assertIn("versão Aster anterior restaurada", resultado.stderr)
+        self.assertEqual(marcador_aster.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
+        self.assertTrue(legacy_unit.is_file())
+        self.assertTrue(legacy_bin.is_file())
+        self.assertTrue(legacy_manifest.is_file())
+        self.assertTrue((legacy_lib / "old-module.py").is_file())
 
 
 if __name__ == "__main__":
