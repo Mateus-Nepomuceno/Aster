@@ -11,23 +11,20 @@ headerbar.aster-headerbar {
 windowtitle,
 windowtitle label,
 preferencesgroup > label.title,
-.aster-banner-title,
 .aster-metric-title,
 .aster-callout-title {
   font-family: "Space Grotesk", sans-serif;
 }
 
-.aster-banner-title {
-  color: #f5f6ff;
-  font-size: 1.25em;
-  font-weight: 700;
-}
-
 .aster-brand-banner {
+  background-image: url("assets/fundo-0.svg");
+  background-size: 570px 144px;
   padding: 1em 1.2em;
   border: 1px solid alpha(#ffffff, 0.20);
   border-radius: 1.1em;
   background-color: #5036bd;
+  background-repeat: no-repeat;
+  background-position: center;
   color: #f5f6ff;
 }
 
@@ -119,15 +116,15 @@ preferencesgroup > label.title,
 }
 
 .aster-temperature-panel {
+  background-image: url("assets/temperaturas.svg");
+  background-size: cover;
   padding: 0.65em;
   border: 1px solid #715dc9;
   border-radius: 1.15em;
   background-color: #5036bd;
+  background-repeat: no-repeat;
+  background-position: center;
   color: #ffffff;
-}
-
-.aster-temperature-art {
-  opacity: 0.12;
 }
 
 .aster-temperature-panel .dim-label {

@@ -125,7 +125,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self._limite_espera_socket_us: int | None = None
         self._servico_ativo_aguardando_telemetria = False
         self._linhas_sensores: list[Adw.ActionRow] = []
-        self._linhas_ventoinhas: list[Adw.ActionRow] = []
+        self.canais = {}
+        self.seletor_modo = None
         self._linhas_avisos: list[Adw.ActionRow] = []
 
         # Widgets opcionais criados apenas quando há cliente de controle injetado
@@ -138,7 +139,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.rotulo_piso: Gtk.Label | None = None
         self.caixa_erro_controle: Gtk.Box | None = None
         self.rotulo_erro_controle: Gtk.Label | None = None
-        self.botoes_modo: dict[str, Gtk.ToggleButton] = {}
+        self.botoes_modo: dict[str, Gtk.CheckButton] = {}
         self.painel_manual: Gtk.Box | None = None
         self.slider_cpu: Gtk.Scale | None = None
         self.slider_gpu: Gtk.Scale | None = None
@@ -157,7 +158,6 @@ class JanelaAster(Adw.ApplicationWindow):
         self.botoes_periodo: dict[int, Gtk.ToggleButton] = {}
         self.cartoes_sensor: list[Gtk.Widget] = []
         self.caixa_sensores: Gtk.FlowBox | None = None
-        self.overlay_sensores: Gtk.Overlay | None = None
         self.logo_aster: Gtk.Picture | None = None
         self.botoes_tema: dict[str, Gtk.ToggleButton] = {}
         self.banner_marca: Gtk.Overlay | None = None
@@ -256,10 +256,6 @@ class JanelaAster(Adw.ApplicationWindow):
             [Gtk.AccessibleProperty.LABEL], ["Marca Aster"]
         )
         marca.append(self.logo_aster)
-        titulo_banner = Gtk.Label(label="Monitoramento")
-        titulo_banner.add_css_class("aster-banner-title")
-        titulo_banner.set_xalign(0.0)
-        marca.append(titulo_banner)
         faixa_marca.append(marca)
 
         espaco_marca = Gtk.Box()
@@ -297,16 +293,6 @@ class JanelaAster(Adw.ApplicationWindow):
         faixa_marca.append(temas)
         self.banner_marca.set_child(faixa_marca)
 
-        trama = Gtk.Picture.new_for_filename(str(ASSETS_DIR / "fundo-1.svg"))
-        trama.set_content_fit(Gtk.ContentFit.COVER)
-        trama.set_size_request(360, 58)
-        trama.set_halign(Gtk.Align.END)
-        trama.set_valign(Gtk.Align.FILL)
-        trama.set_opacity(0.42)
-        trama.set_can_target(False)
-        trama.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
-        self.banner_marca.add_overlay(trama)
-        self.banner_marca.set_measure_overlay(trama, False)
         conteudo.append(self.banner_marca)
 
         # Faixa de badges de estado (origem, modo e horário)
@@ -346,10 +332,12 @@ class JanelaAster(Adw.ApplicationWindow):
         conteudo.append(self.caixa_erro)
 
         # Grupo: Temperaturas
-        self.grupo_sensores = Adw.PreferencesGroup(
-            title="Temperaturas",
-            description="Sensores térmicos em °C sem acordar a GPU dedicada suspensa",
-        )
+        self.grupo_sensores = Gtk.Overlay()
+        self.grupo_sensores.add_css_class("aster-temperature-panel")
+        leituras = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        titulo = Gtk.Label(label="Temperaturas", xalign=0)
+        titulo.add_css_class("title-3")
+        leituras.append(titulo)
         self.caixa_sensores = Gtk.FlowBox()
         self.caixa_sensores.set_selection_mode(Gtk.SelectionMode.NONE)
         self.caixa_sensores.set_homogeneous(True)
@@ -359,19 +347,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self.caixa_sensores.set_row_spacing(10)
         self.caixa_sensores.set_column_spacing(10)
         self.caixa_sensores.set_activate_on_single_click(False)
-        self.overlay_sensores = Gtk.Overlay()
-        self.overlay_sensores.add_css_class("aster-temperature-panel")
-        arte_temperaturas = Gtk.Picture.new_for_filename(
-            str(ASSETS_DIR / "temperaturas.svg")
-        )
-        arte_temperaturas.set_can_shrink(True)
-        arte_temperaturas.set_content_fit(Gtk.ContentFit.COVER)
-        arte_temperaturas.set_opacity(0.12)
-        arte_temperaturas.add_css_class("aster-temperature-art")
-        arte_temperaturas.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
-        self.overlay_sensores.set_child(arte_temperaturas)
-        self.overlay_sensores.add_overlay(self.caixa_sensores)
-        self.grupo_sensores.add(self.overlay_sensores)
+        leituras.append(self.caixa_sensores)
+        self.grupo_sensores.set_child(leituras)
         conteudo.append(self.grupo_sensores)
 
         self.grupo_historico = Adw.PreferencesGroup(
@@ -455,10 +432,20 @@ class JanelaAster(Adw.ApplicationWindow):
         conteudo.append(self.grupo_historico)
 
         # Grupo: Ventoinhas
-        self.grupo_ventoinhas = Adw.PreferencesGroup(
-            title="Ventoinhas",
-            description="Rotações em RPM e modo gerenciado pelo firmware",
-        )
+        self.grupo_ventoinhas = Adw.PreferencesGroup(title="Ventoinhas")
+        for chave in ("cpu", "gpu"):
+            canal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            linha = _criar_linha_informativa(f"Ventoinha {chave.upper()}")
+            rotor = Gtk.DrawingArea(content_width=30, content_height=30)
+            rotor.add_css_class("aster-fan-rotor")
+            rotor.set_draw_func(self._desenhar_rotor)
+            rotor.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
+            linha.add_prefix(rotor)
+            rpm = Gtk.Label(label="—")
+            linha.add_suffix(rpm)
+            canal.append(linha)
+            self.canais[chave] = canal, linha, rpm
+            self.grupo_ventoinhas.add(canal)
         conteudo.append(self.grupo_ventoinhas)
 
         # Grupo: Controle de ventoinhas (Ciclo 2 — via ProtocoloClienteControle)
@@ -573,48 +560,48 @@ class JanelaAster(Adw.ApplicationWindow):
         ):
             conteudo.remove(grupo)
 
-        colunas = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        colunas.add_css_class("aster-dashboard-grid")
-        coluna_principal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        coluna_principal.add_css_class("aster-dashboard-primary")
-        coluna_principal.set_hexpand(True)
+        # Cada linha compartilha a largura da célula direita e empilha na ordem de leitura.
+        colunas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        self.colunas_dashboard = colunas
+        self.coluna_principal = Gtk.Box(spacing=20)
+        self.coluna_secundaria = Gtk.Box(spacing=20)
         cartao_ventoinhas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         cartao_ventoinhas.add_css_class("aster-fan-card")
         cartao_ventoinhas.append(self.grupo_ventoinhas)
         cartao_ventoinhas.append(self.grupo_controle)
-        coluna_secundaria = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        coluna_secundaria.add_css_class("aster-dashboard-secondary")
-        coluna_secundaria.set_size_request(430, -1)
-        coluna_secundaria.set_hexpand(False)
-        self.colunas_dashboard = colunas
-        self.coluna_principal = coluna_principal
-        self.coluna_secundaria = coluna_secundaria
         self.cartao_ventoinhas = cartao_ventoinhas
-        coluna_principal.append(self.grupo_sensores)
-        coluna_principal.append(cartao_ventoinhas)
-        for grupo in (self.grupo_historico, self.grupo_perfis):
-            coluna_secundaria.append(grupo)
-        colunas.append(coluna_principal)
-        colunas.append(coluna_secundaria)
+        linhas = (
+            (self.coluna_principal, self.grupo_sensores, cartao_ventoinhas),
+            (self.coluna_secundaria, self.grupo_historico, self.grupo_perfis),
+        )
+        self.larguras = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for linha, esquerda, direita in linhas:
+            esquerda.set_hexpand(True)
+            direita.set_hexpand(False)
+            direita.set_size_request(430, -1)
+            self.larguras.add_widget(direita)
+            linha.append(esquerda)
+            linha.append(direita)
+            colunas.append(linha)
         breakpoint_medio = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse("max-width: 1100px")
         )
-        breakpoint_medio.add_setter(coluna_secundaria, "width-request", 355)
-        self.add_breakpoint(breakpoint_medio)
         breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 940px"))
-        breakpoint.add_setter(colunas, "orientation", Gtk.Orientation.VERTICAL)
-        breakpoint.add_setter(colunas, "spacing", 16)
-        breakpoint.add_setter(coluna_secundaria, "width-request", -1)
-        breakpoint.add_setter(coluna_secundaria, "hexpand", True)
-        breakpoint.add_setter(self.caixa_sensores, "max-children-per-line", 2)
-        self.add_breakpoint(breakpoint)
         breakpoint_pequeno = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse("max-width: 600px")
         )
+        for linha, _, direita in linhas:
+            breakpoint_medio.add_setter(direita, "width-request", 355)
+            for regra in (breakpoint, breakpoint_pequeno):
+                regra.add_setter(linha, "orientation", Gtk.Orientation.VERTICAL)
+                regra.add_setter(direita, "width-request", -1)
+                regra.add_setter(direita, "hexpand", True)
         breakpoint_pequeno.add_setter(colunas, "spacing", 12)
         breakpoint_pequeno.add_setter(faixa_marca, "orientation", Gtk.Orientation.VERTICAL)
         breakpoint_pequeno.add_setter(espaco_marca, "visible", False)
         breakpoint_pequeno.add_setter(temas, "halign", Gtk.Align.END)
+        self.add_breakpoint(breakpoint_medio)
+        self.add_breakpoint(breakpoint)
         self.add_breakpoint(breakpoint_pequeno)
         conteudo.append(colunas)
         conteudo.append(detalhes)
@@ -727,28 +714,23 @@ class JanelaAster(Adw.ApplicationWindow):
         painel.append(self.caixa_erro_controle)
 
         # Seletor dos 4 modos (Automático, Máximo, Manual, Curva térmica)
-        rotulo_modos = Gtk.Label(label="Modo de controle")
-        rotulo_modos.set_xalign(0.0)
-        rotulo_modos.add_css_class("heading")
-        painel.append(rotulo_modos)
-
-        caixa_modos = Gtk.FlowBox()
-        caixa_modos.set_selection_mode(Gtk.SelectionMode.NONE)
-        caixa_modos.set_max_children_per_line(4)
-        caixa_modos.set_min_children_per_line(1)
-        caixa_modos.set_row_spacing(6)
-        caixa_modos.set_column_spacing(6)
-        caixa_modos.set_homogeneous(True)
-
-        grupo_toggle: Gtk.ToggleButton | None = None
+        self.seletor_modo = Gtk.MenuButton(label="Modo", sensitive=False)
+        self.seletor_modo.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Modo das ventoinhas"]
+        )
+        self.grupo_ventoinhas.set_header_suffix(self.seletor_modo)
+        menu = Gtk.Popover()
+        caixa_modos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        menu.set_child(caixa_modos)
+        self.seletor_modo.set_popover(menu)
+        grupo_toggle = None
         for chave_modo, rotulo in (
             ("auto", "Automático"),
             ("max", "Máximo (100%)"),
             ("manual", "Manual"),
             ("curva", "Curva térmica"),
         ):
-            botao = Gtk.ToggleButton(label=rotulo)
-            botao.add_css_class("aster-flow-button")
+            botao = Gtk.CheckButton(label=rotulo)
             botao.update_property(
                 [Gtk.AccessibleProperty.LABEL],
                 [f"Modo de ventoinhas: {ROTULOS_MODO_CONTROLE[chave_modo]}"],
@@ -760,23 +742,21 @@ class JanelaAster(Adw.ApplicationWindow):
             botao.connect("toggled", self._ao_alternar_modo, chave_modo)
             caixa_modos.append(botao)
             self.botoes_modo[chave_modo] = botao
-        painel.append(caixa_modos)
+
 
         # Painel do modo Manual (sliders + botão explícito Aplicar velocidades)
         self.painel_manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.painel_manual.set_visible(False)
 
         self.slider_cpu, self.label_cpu_pct = self._criar_linha_slider(
-            "Ventoinha CPU",
             "Velocidade manual da ventoinha da CPU em porcentagem",
             50,
-            self.painel_manual,
+            self.canais["cpu"][0],
         )
         self.slider_gpu, self.label_gpu_pct = self._criar_linha_slider(
-            "Ventoinha GPU",
             "Velocidade manual da ventoinha da GPU em porcentagem",
             50,
-            self.painel_manual,
+            self.canais["gpu"][0],
         )
 
         acoes_manual = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -840,7 +820,6 @@ class JanelaAster(Adw.ApplicationWindow):
 
     def _criar_linha_slider(
         self,
-        titulo: str,
         rotulo_acessivel: str,
         valor_inicial: int,
         container: Gtk.Box,
@@ -848,13 +827,8 @@ class JanelaAster(Adw.ApplicationWindow):
         linha = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         linha.set_valign(Gtk.Align.CENTER)
 
-        lbl_nome = Gtk.Label(label=titulo)
-        lbl_nome.set_xalign(0.0)
-        lbl_nome.set_wrap(True)
-        lbl_nome.set_width_chars(12)
-        lbl_nome.set_max_width_chars(16)
-        linha.append(lbl_nome)
-
+        self.painel_manual.bind_property("visible", linha, "visible", 0)
+        linha.set_visible(False)
         slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
         slider.set_digits(0)
         slider.set_draw_value(False)
@@ -1298,9 +1272,11 @@ class JanelaAster(Adw.ApplicationWindow):
     def restaurar_automatico(self) -> EstadoControleUI:
         return self._executar_acao_controle("restaurar_automatico")
 
-    def _ao_alternar_modo(self, botao: Gtk.ToggleButton, chave_modo: str) -> None:
+    def _ao_alternar_modo(self, botao: Gtk.CheckButton, chave_modo: str) -> None:
         if self._sincronizando_controles or not botao.get_active():
             return
+        self.seletor_modo.popdown()
+        self.seletor_modo.set_label(botao.get_label())
         self._painel_modo_visivel = chave_modo
         if self.painel_manual is not None:
             self.painel_manual.set_visible(chave_modo == "manual")
@@ -1386,6 +1362,10 @@ class JanelaAster(Adw.ApplicationWindow):
         # Sincronizar botões de modo, sliders e curva com o estado confirmado pelo serviço
         self._sincronizando_controles = True
         try:
+            self.seletor_modo.set_label(
+                self.botoes_modo[estado.modo].get_label()
+                if estado.estado_confirmado and estado.modo in self.botoes_modo else "Modo"
+            )
             self._painel_modo_visivel = estado.modo
             if estado.estado_confirmado and estado.modo in self.botoes_modo:
                 self.botoes_modo[estado.modo].set_active(True)
@@ -1432,6 +1412,8 @@ class JanelaAster(Adw.ApplicationWindow):
 
     def _atualizar_sensibilidade_controle(self) -> None:
         habilitado = self._controles_podem_ser_acionados()
+        if self.seletor_modo is not None:
+            self.seletor_modo.set_sensitive(habilitado)
         for botao in self.botoes_modo.values():
             botao.set_sensitive(habilitado)
         for botao in self.botoes_curva.values():
@@ -1625,7 +1607,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
         for sensor in sensores:
             cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            cartao.set_size_request(180, -1)
+            cartao.set_size_request(152, -1)
             cartao.set_hexpand(True)
             cartao.set_margin_top(8)
             cartao.set_margin_bottom(8)
@@ -1635,13 +1617,12 @@ class JanelaAster(Adw.ApplicationWindow):
             cartao.update_property([Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel])
 
             rotulo = Gtk.Label(label=sensor.rotulo)
-            rotulo.set_xalign(0.0)
+            rotulo.set_xalign(0.5)
             rotulo.set_wrap(True)
             rotulo.add_css_class("aster-metric-title")
-            cartao.append(rotulo)
 
             grafico = Gtk.DrawingArea()
-            grafico.set_content_width(200)
+            grafico.set_content_width(152)
             grafico.set_content_height(138)
             grafico.set_hexpand(True)
             grafico.add_css_class("aster-gauge")
@@ -1666,9 +1647,10 @@ class JanelaAster(Adw.ApplicationWindow):
             overlay_gauge.add_overlay(valor)
             overlay_gauge.set_measure_overlay(valor, False)
             cartao.append(overlay_gauge)
+            cartao.append(rotulo)
 
             detalhe = Gtk.Label(label=sensor.detalhe)
-            detalhe.set_xalign(0.0)
+            detalhe.set_xalign(0.5)
             detalhe.set_wrap(True)
             detalhe.add_css_class("dim-label")
             cartao.append(detalhe)
@@ -1882,44 +1864,21 @@ class JanelaAster(Adw.ApplicationWindow):
                 contexto.fill()
 
     def _atualizar_ventoinhas(self, ventoinhas: tuple[ItemVentoinhaUI, ...]) -> None:
-        for linha in self._linhas_ventoinhas:
-            self.grupo_ventoinhas.remove(linha)
-        self._linhas_ventoinhas.clear()
-
-        if not ventoinhas:
-            vazio = _criar_linha_informativa(
-                "Nenhuma ventoinha reportada",
-                "O provedor não retornou canais de ventoinha nesta coleta.",
-            )
-            self.grupo_ventoinhas.add(vazio)
-            self._linhas_ventoinhas.append(vazio)
-            return
-
-        for ventoinha in ventoinhas:
-            linha = _criar_linha_informativa(ventoinha.rotulo, ventoinha.detalhe)
+        # Manter o foco e o arraste do slider durante a atualização dos RPM.
+        leituras = {item.chave: item for item in ventoinhas}
+        for chave, (_, linha, rpm) in self.canais.items():
+            item = leituras.get(chave)
+            nome = f"Ventoinha {chave.upper()}"
+            linha.set_title(item.rotulo if item else nome)
+            linha.set_subtitle(item.detalhe if item else "Canal não reportado")
             linha.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [ventoinha.rotulo_acessivel],
+                [item.rotulo_acessivel if item else f"{nome}: rotação indisponível"],
             )
-
-            rotor = Gtk.DrawingArea()
-            rotor.set_content_width(30)
-            rotor.set_content_height(30)
-            rotor.add_css_class("aster-fan-rotor")
-            rotor.set_draw_func(self._desenhar_rotor)
-            rotor.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
-            linha.add_prefix(rotor)
-
-            lbl_rpm = Gtk.Label(label=ventoinha.rpm_texto)
-            lbl_rpm.set_valign(Gtk.Align.CENTER)
-            if ventoinha.disponivel:
-                lbl_rpm.add_css_class("aster-metric-value")
-            else:
-                lbl_rpm.add_css_class("aster-metric-muted")
-            linha.add_suffix(lbl_rpm)
-
-            self.grupo_ventoinhas.add(linha)
-            self._linhas_ventoinhas.append(linha)
+            rpm.set_label(item.rpm_texto if item else "—")
+            rpm.set_css_classes([
+                "aster-metric-value" if item and item.disponivel else "aster-metric-muted"
+            ])
 
     @staticmethod
     def _desenhar_rotor(_area, contexto, largura: int, altura: int, _dados) -> None:
