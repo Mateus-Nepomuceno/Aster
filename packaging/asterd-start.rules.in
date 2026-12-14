@@ -1,0 +1,11 @@
+/* Aster: autoriza somente o usuário configurado a iniciar a unit Aster na sessão local ativa. */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") === "asterd.service" &&
+        action.lookup("verb") === "start" &&
+        subject.user === "@ASTER_POLKIT_USER@" &&
+        subject.local === true &&
+        subject.active === true) {
+        return polkit.Result.YES;
+    }
+});
