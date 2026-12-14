@@ -41,6 +41,7 @@ from aster.ui.modelo_controle import (
     marcar_erro_controle,
 )
 from aster.ui.tarefas import (
+    PerfilNaoConfirmado,
     ResultadoColeta,
     coletar_estado,
     conectar_socket,
@@ -49,7 +50,8 @@ from aster.ui.tarefas import (
 )
 
 ASSETS_DIR = Path(__file__).with_name("assets")
-MAX_IDADE_HISTORICO_SEGUNDOS = 60 * 60
+PERIODO_MINUTOS = 5
+MAX_IDADE_HISTORICO_SEGUNDOS = PERIODO_MINUTOS * 60
 
 
 def _cor_heat(valor: float) -> tuple[float, float, float, float]:
@@ -70,6 +72,8 @@ def _criar_badge(texto: str, classes: tuple[str, ...]) -> Gtk.Label:
 
 
 def _definir_classes_badge(label: Gtk.Label, classe_ativa: str) -> None:
+    if label.has_css_class(classe_ativa):
+        return
     todas = (
         "aster-pill-real",
         "aster-pill-simulado",
@@ -117,15 +121,19 @@ class JanelaAster(Adw.ApplicationWindow):
         self._inicio_servico_pendente = False
         self._encerrando = False
         self._backend_pendente = False
+        self._coletando = False
+        self._perfil_pendente = None
+        self._erro_perfil = None
         self._inicio_automatico_solicitado = False
         self._amostras_historico: deque[tuple[float, dict[str, float]]] = deque(maxlen=1800)
-        self._periodo_historico_minutos = 15
         self._timer_validade_id: int | None = None
         self._timer_historico_id: int | None = None
         self._cancelamento_inicio_servico = None
         self._limite_espera_socket_us: int | None = None
         self._servico_ativo_aguardando_telemetria = False
-        self._linhas_sensores: list[Adw.ActionRow] = []
+        self._sensores_ui = {}
+        self._ultimos_sensores: dict[str, ItemSensorUI] = {}
+        self._ultimas_ventoinhas: dict[str, ItemVentoinhaUI | None] = {}
         self.canais = {}
         self.seletor_modo = None
         self._linhas_avisos: list[Adw.ActionRow] = []
@@ -156,7 +164,6 @@ class JanelaAster(Adw.ApplicationWindow):
         self.area_historico: Gtk.DrawingArea | None = None
         self.resumo_historico: Gtk.Label | None = None
         self.eixo_historico: Gtk.Label | None = None
-        self.botoes_periodo: dict[int, Gtk.ToggleButton] = {}
         self.cartoes_sensor: list[Gtk.Widget] = []
         self.caixa_sensores: Gtk.FlowBox | None = None
         self.logo_aster: Gtk.Picture | None = None
@@ -167,6 +174,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.coluna_secundaria: Gtk.Box | None = None
         self.cartao_ventoinhas: Gtk.Box | None = None
         self.detalhes_expander: Gtk.Expander | None = None
+        self.leitura_expander: Gtk.Expander | None = None
 
         self.set_title("Aster")
         self.add_css_class("aster-window")
@@ -196,7 +204,7 @@ class JanelaAster(Adw.ApplicationWindow):
         header.add_css_class("aster-headerbar")
         self.titulo_janela = Adw.WindowTitle(
             title="Aster",
-            subtitle="Monitoramento térmico",
+            subtitle="",
         )
         header.set_title_widget(self.titulo_janela)
 
@@ -302,14 +310,14 @@ class JanelaAster(Adw.ApplicationWindow):
         titulo_perfis.add_css_class("title-2")
         conteudo.append(titulo_perfis)
 
-        # Indicadores sem ações. Usar os mesmos nomes do resumo Acer.
+        # Botões de perfil: o destaque só muda após leitura real confirmada.
         faixa = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
             min_children_per_line=1, max_children_per_line=5,
             column_spacing=4, row_spacing=4,
         )
         faixa.add_css_class("aster-profiles")
-        faixa.update_property([Gtk.AccessibleProperty.LABEL], ["Perfil térmico Acer · Somente leitura"])
+        faixa.update_property([Gtk.AccessibleProperty.LABEL], ["Selecionar perfil térmico Acer"])
         self.indicadores_perfil = {}
         perfis = ("low-power", "quiet", "balanced", "balanced-performance", "performance")
         for nivel, chave in enumerate(perfis, start=1):
@@ -320,12 +328,16 @@ class JanelaAster(Adw.ApplicationWindow):
             barras.set_draw_func(self._desenhar_nivel, nivel)
             indicador.append(barras)
             indicador.append(Gtk.Label(label=nome, wrap=True))
-            item = Gtk.FlowBoxChild(child=indicador, focusable=False, can_target=False)
+            item = Gtk.Button(child=indicador, focusable=True, can_target=True)
             item.add_css_class("aster-profile")
+            item.connect("clicked", self._ao_selecionar_perfil_termico, chave)
             faixa.append(item)
-            self.indicadores_perfil[nome] = item
+            self.indicadores_perfil[nome] = (item, chave)
         faixa.set_margin_bottom(6)
         conteudo.append(faixa)
+        self.aviso_perfil = Gtk.Label(wrap=True, xalign=0, visible=False)
+        self.aviso_perfil.set_accessible_role(Gtk.AccessibleRole.STATUS)
+        conteudo.append(self.aviso_perfil)
 
         # Faixa de badges de estado (origem, modo e horário)
         if hasattr(Adw, "WrapBox"):
@@ -352,8 +364,11 @@ class JanelaAster(Adw.ApplicationWindow):
         adicionar_badge(self.badge_origem)
         adicionar_badge(self.badge_modo)
         adicionar_badge(self.badge_atualizacao)
-        self.detalhes_leitura = Adw.PreferencesGroup(title="Leitura e controle")
-        self.detalhes_leitura.add(faixa_badges)
+        self.detalhes_leitura = Adw.PreferencesGroup()
+        self.detalhes_leitura.add_css_class("aster-detail-column")
+        self.detalhes_leitura.add_css_class("aster-reading")
+        self.faixa_badges = faixa_badges
+        self.faixa_badges_controle = None
 
         # Callout de erro de coleta (visível apenas em falha)
         self.caixa_erro, self.rotulo_erro = self._criar_callout(
@@ -391,24 +406,6 @@ class JanelaAster(Adw.ApplicationWindow):
             description="Leituras desta sessão",
         )
         self.grupo_historico.add_css_class("aster-dashboard-card")
-        faixa_periodos = Gtk.Box(spacing=2)
-        faixa_periodos.add_css_class("aster-periods")
-        grupo_periodos: Gtk.ToggleButton | None = None
-        for minutos, rotulo in ((5, "5 min"), (15, "15 min"), (60, "1 h")):
-            botao_periodo = Gtk.ToggleButton(label=rotulo)
-            botao_periodo.add_css_class("aster-period")
-            botao_periodo.update_property(
-                [Gtk.AccessibleProperty.LABEL], [f"Exibir histórico de {rotulo}"]
-            )
-            if grupo_periodos is None:
-                grupo_periodos = botao_periodo
-            else:
-                botao_periodo.set_group(grupo_periodos)
-            botao_periodo.set_active(minutos == 15)
-            botao_periodo.connect("toggled", self._ao_escolher_periodo, minutos)
-            faixa_periodos.append(botao_periodo)
-            self.botoes_periodo[minutos] = botao_periodo
-        self.grupo_historico.set_header_suffix(faixa_periodos)
         legenda = Gtk.FlowBox()
         legenda.set_halign(Gtk.Align.START)
         legenda.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -447,7 +444,7 @@ class JanelaAster(Adw.ApplicationWindow):
         )
         self.grupo_historico.add(self.area_historico)
         faixa_eixo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.eixo_historico = Gtk.Label(label="Há 15 min")
+        self.eixo_historico = Gtk.Label(label=f"Há {PERIODO_MINUTOS} min")
         self.eixo_historico.set_xalign(0.0)
         self.eixo_historico.set_hexpand(True)
         self.eixo_historico.add_css_class("dim-label")
@@ -461,11 +458,17 @@ class JanelaAster(Adw.ApplicationWindow):
         self.resumo_historico.set_xalign(0.0)
         self.resumo_historico.set_wrap(True)
         self.resumo_historico.add_css_class("aster-history-summary")
-        self.detalhes_leitura.add(self.resumo_historico)
         conteudo.append(self.grupo_historico)
 
         # Grupo: Ventoinhas
         self.grupo_ventoinhas = Adw.PreferencesGroup(title="Ventoinhas")
+        self.caixa_canais_ventoinhas = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=4,
+            valign=Gtk.Align.CENTER,
+            vexpand=True,
+        )
+        self.caixa_canais_ventoinhas.add_css_class("aster-fan-channels")
         for chave in ("cpu", "gpu"):
             canal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             linha = _criar_linha_informativa(f"Ventoinha {chave.upper()}")
@@ -476,9 +479,11 @@ class JanelaAster(Adw.ApplicationWindow):
             linha.add_prefix(rotor)
             rpm = Gtk.Label(label="—")
             linha.add_suffix(rpm)
+            linha.set_margin_top(0)
+            linha.set_margin_bottom(0)
             canal.append(linha)
             self.canais[chave] = canal, linha, rpm
-            self.grupo_ventoinhas.add(canal)
+            self.caixa_canais_ventoinhas.append(canal)
         conteudo.append(self.grupo_ventoinhas)
 
         self.grupo_controle = Adw.PreferencesGroup()
@@ -512,78 +517,108 @@ class JanelaAster(Adw.ApplicationWindow):
         self.linha_perfil_sistema.add_suffix(self.valor_perfil_sistema)
         self.grupo_perfis.add(self.linha_perfil_sistema)
         self.linha_status_ventoinhas = _criar_linha_informativa("Serviço de ventoinhas")
-        self.detalhes_leitura.add(self.linha_status_ventoinhas)
         self.fonte_acer = _criar_linha_informativa("Perfil térmico Acer")
         self.fonte_sistema = _criar_linha_informativa("Energia do sistema")
-        self.detalhes_leitura.add(self.fonte_acer)
-        self.detalhes_leitura.add(self.fonte_sistema)
         self.linha_modo = _criar_linha_informativa("Ventoinhas")
         self.valor_modo = Gtk.Label(label="Sem confirmação", wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
         self.linha_modo.add_suffix(self.valor_modo)
         self.grupo_perfis.add(self.linha_modo)
         self.linha_resumo_bateria = _criar_linha_informativa("Bateria")
-        self.valor_resumo_bateria = Gtk.Label(wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
+        self.valor_resumo_bateria = Gtk.Label(hexpand=True, wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
         self.linha_resumo_bateria.add_suffix(self.valor_resumo_bateria)
         self.grupo_perfis.add(self.linha_resumo_bateria)
         conteudo.append(self.grupo_perfis)
 
-        # Grupo: Bateria e energia
+        # Detalhes: bateria e hardware em duas colunas, como na composição Aster.
         self.grupo_bateria = Adw.PreferencesGroup(
-            title="Bateria e energia",
-            description="Estado atual da bateria e da fonte de alimentação",
+            title="Bateria",
         )
-        self.linha_bateria_carga = _criar_linha_informativa("Carga e status")
+        self.grupo_bateria.add_css_class("aster-detail-column")
+        self.linha_bateria_carga = _criar_linha_informativa("Carga")
         self.valor_bateria_carga = Gtk.Label()
-        self.valor_bateria_carga.add_css_class("aster-metric-value")
         self.linha_bateria_carga.add_suffix(self.valor_bateria_carga)
         self.grupo_bateria.add(self.linha_bateria_carga)
 
-        self.linha_bateria_ac = _criar_linha_informativa("Alimentação")
+        self.linha_bateria_ac = _criar_linha_informativa("Fonte externa")
         self.valor_bateria_ac = Gtk.Label()
-        self.valor_bateria_ac.add_css_class("aster-metric-muted")
+        self.valor_bateria_ac.add_css_class("aster-detail-value")
         self.linha_bateria_ac.add_suffix(self.valor_bateria_ac)
         self.grupo_bateria.add(self.linha_bateria_ac)
 
-        self.linha_bateria_saude = _criar_linha_informativa("Saúde e potência")
+        self.linha_bateria_saude = _criar_linha_informativa("Saúde estimada")
         self.valor_bateria_saude = Gtk.Label()
-        self.valor_bateria_saude.add_css_class("aster-metric-muted")
+        self.valor_bateria_saude.add_css_class("aster-detail-value")
         self.linha_bateria_saude.add_suffix(self.valor_bateria_saude)
         self.grupo_bateria.add(self.linha_bateria_saude)
 
-        # Grupo: Recursos opcionais (informativo, sem controles de escrita)
-        self.grupo_opcionais = Adw.PreferencesGroup(
-            title="Recursos opcionais",
-            description="Apenas informativo — nenhum controle físico de RGB ou limite de carga está ativo",
-        )
-        self.linha_rgb = _criar_linha_informativa("Teclado RGB de 4 zonas")
-        self.grupo_opcionais.add(self.linha_rgb)
+        self.linha_bateria_potencia = _criar_linha_informativa("Potência")
+        self.valor_bateria_potencia = Gtk.Label()
+        self.valor_bateria_potencia.add_css_class("aster-detail-value")
+        self.linha_bateria_potencia.add_suffix(self.valor_bateria_potencia)
+        self.grupo_bateria.add(self.linha_bateria_potencia)
+        self.linha_limite_carga = _criar_linha_informativa("Limite de carga")
+        self.valor_limite_carga = Gtk.Label()
+        self.valor_limite_carga.add_css_class("aster-detail-value")
+        self.linha_limite_carga.add_suffix(self.valor_limite_carga)
+        self.grupo_bateria.add(self.linha_limite_carga)
 
-        self.linha_limite_carga = _criar_linha_informativa("Limite de carga da bateria")
-        self.grupo_opcionais.add(self.linha_limite_carga)
-
-        # Grupo: Equipamento e origem dos dados
-        self.grupo_equipamento = Adw.PreferencesGroup(
-            title="Equipamento e origem dos dados",
-            description="Identificação não sensível do ambiente e avisos da coleta",
-        )
-        self.linha_modelo = _criar_linha_informativa("Equipamento")
+        self.grupo_equipamento = Adw.PreferencesGroup(title="Hardware")
+        self.grupo_equipamento.add_css_class("aster-detail-column")
+        self.linha_modelo = _criar_linha_informativa("Modelo e sistema")
         self.grupo_equipamento.add(self.linha_modelo)
-
-        self.linha_driver = _criar_linha_informativa("Driver e segurança")
-        self.grupo_equipamento.add(self.linha_driver)
-
         self.linha_dgpu = _criar_linha_informativa("GPU dedicada")
+        self.valor_dgpu = Gtk.Label()
+        self.valor_dgpu.add_css_class("aster-detail-value")
+        self.linha_dgpu.add_suffix(self.valor_dgpu)
         self.grupo_equipamento.add(self.linha_dgpu)
+        self.linha_driver = _criar_linha_informativa("Driver acer_wmi")
+        self.valor_driver = Gtk.Label()
+        self.valor_driver.add_css_class("aster-detail-value")
+        self.linha_driver.add_suffix(self.valor_driver)
+        self.grupo_equipamento.add(self.linha_driver)
+        self.linha_secure_boot = _criar_linha_informativa("Secure Boot")
+        self.valor_secure_boot = Gtk.Label()
+        self.valor_secure_boot.add_css_class("aster-detail-value")
+        self.linha_secure_boot.add_suffix(self.valor_secure_boot)
+        self.grupo_equipamento.add(self.linha_secure_boot)
+        self.linha_rgb = _criar_linha_informativa("Teclado RGB de 4 zonas")
+        self.valor_rgb = Gtk.Label()
+        self.valor_rgb.add_css_class("aster-detail-value")
+        self.linha_rgb.add_suffix(self.valor_rgb)
+        self.grupo_equipamento.add(self.linha_rgb)
+
+        for valor in (
+            self.valor_bateria_carga, self.valor_bateria_ac, self.valor_bateria_saude,
+            self.valor_bateria_potencia, self.valor_limite_carga,
+            self.valor_dgpu, self.valor_driver, self.valor_secure_boot, self.valor_rgb,
+        ):
+            valor.add_css_class("aster-detail-value")
+            valor.set_wrap(True)
+            valor.set_hexpand(True)
+            valor.set_max_width_chars(30)
+            valor.set_xalign(1)
+            valor.set_justify(Gtk.Justification.RIGHT)
         detalhes = Gtk.Expander(label="Detalhes da bateria e do sistema")
+        detalhes.add_css_class("aster-details-expander")
         detalhes.set_expanded(False)
-        detalhes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        detalhes_box.append(self.detalhes_leitura)
-        detalhes_box.append(self.grupo_bateria)
-        detalhes_box.append(self.grupo_opcionais)
-        detalhes_box.append(self.grupo_equipamento)
-        detalhes.set_child(detalhes_box)
-        conteudo.append(detalhes)
+        painel_detalhes = Gtk.Box(spacing=52, homogeneous=True)
+        self.painel_detalhes = painel_detalhes
+        painel_detalhes.append(self.grupo_bateria)
+        painel_detalhes.append(self.grupo_equipamento)
+        divisor = Gtk.Separator(
+            orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER, can_target=False
+        )
+        moldura = Gtk.Overlay(child=painel_detalhes, margin_top=20)
+        moldura.add_overlay(divisor)
+        detalhes.set_child(moldura)
         self.detalhes_expander = detalhes
+
+        leitura_detalhes = Gtk.Expander(label="Leituras e controle")
+        leitura_detalhes.add_css_class("aster-details-expander")
+        leitura_detalhes.set_expanded(False)
+        self.detalhes_leitura.set_margin_top(16)
+        leitura_detalhes.set_child(self.detalhes_leitura)
+        self.leitura_expander = leitura_detalhes
 
         # A grade conserva a ordem visual do design e muda para uma coluna no breakpoint GNOME.
         for grupo in (
@@ -594,7 +629,8 @@ class JanelaAster(Adw.ApplicationWindow):
             self.grupo_perfis,
             detalhes,
         ):
-            conteudo.remove(grupo)
+            if grupo.get_parent() is conteudo:
+                conteudo.remove(grupo)
 
         # Cada linha compartilha a largura da célula direita e empilha na ordem de leitura.
         colunas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=22)
@@ -604,6 +640,7 @@ class JanelaAster(Adw.ApplicationWindow):
         cartao_ventoinhas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         cartao_ventoinhas.add_css_class("aster-fan-card")
         cartao_ventoinhas.append(self.grupo_ventoinhas)
+        cartao_ventoinhas.append(self.caixa_canais_ventoinhas)
         cartao_ventoinhas.append(self.grupo_controle)
         self.cartao_ventoinhas = cartao_ventoinhas
         linhas = (
@@ -625,6 +662,12 @@ class JanelaAster(Adw.ApplicationWindow):
                 regra.add_setter(celula, "column", 0)
                 regra.add_setter(celula, "row", 1)
                 regra.add_setter(celula, "column-span", 1)
+        for regra in (breakpoint, breakpoint_pequeno):
+            regra.add_setter(painel_detalhes, "orientation", Gtk.Orientation.VERTICAL)
+            regra.add_setter(divisor, "orientation", Gtk.Orientation.HORIZONTAL)
+            regra.add_setter(divisor, "halign", Gtk.Align.FILL)
+            regra.add_setter(divisor, "valign", Gtk.Align.CENTER)
+            regra.add_setter(painel_detalhes, "spacing", 28)
         breakpoint_pequeno.add_setter(colunas, "spacing", 12)
         breakpoint_pequeno.add_setter(faixa_marca, "orientation", Gtk.Orientation.VERTICAL)
         breakpoint_pequeno.add_setter(espaco_marca, "visible", False)
@@ -633,6 +676,17 @@ class JanelaAster(Adw.ApplicationWindow):
         self.add_breakpoint(breakpoint_pequeno)
         conteudo.append(colunas)
         conteudo.append(detalhes)
+
+        # Manter aqui apenas fontes e estado contextual, sem badges ou amostras.
+        for widget in (
+            self.linha_status_ventoinhas,
+            self.fonte_acer,
+            self.fonte_sistema,
+            self.linha_evento_controle,
+        ):
+            if widget is not None:
+                self.detalhes_leitura.add(widget)
+        conteudo.append(leitura_detalhes)
 
         clamp.set_child(conteudo)
         scrolled.set_child(clamp)
@@ -696,7 +750,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.badge_status_controle = _criar_badge("Verificando serviço…", ("aster-pill-muted",))
         topo.append(self.badge_origem_controle)
         topo.append(self.badge_status_controle)
-        self.detalhes_leitura.add(topo)
+        self.faixa_badges_controle = topo
 
         self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
         self.botao_restaurar_auto.set_tooltip_text(
@@ -830,7 +884,6 @@ class JanelaAster(Adw.ApplicationWindow):
             "Última resposta do controlador",
             "Aguardando resposta do serviço asterd…",
         )
-        self.detalhes_leitura.add(self.linha_evento_controle)
         self.resumo_acao = Gtk.Label(wrap=True, xalign=0)
         self.resumo_acao.add_css_class("caption")
         painel.append(self.resumo_acao)
@@ -923,6 +976,7 @@ class JanelaAster(Adw.ApplicationWindow):
         if self._backend_pendente or self._encerrando:
             return False
         self._backend_pendente = True
+        self._coletando = callback == self._ao_receber_coleta
         callback_principal = callback
         publicar = GLib.idle_add
         self._atualizar_sensibilidade_controle()
@@ -939,6 +993,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
     def _ao_receber_coleta(self, resultado: ResultadoColeta | None, erro: Exception | None) -> bool:
         self._backend_pendente = False
+        self._coletando = False
         if self._encerrando:
             return GLib.SOURCE_REMOVE
         if erro is not None or resultado is None:
@@ -963,7 +1018,7 @@ class JanelaAster(Adw.ApplicationWindow):
                     estado_ctrl = construir_estado_controle(resultado.controle)
                 else:
                     estado_ctrl = construir_estado_controle_sem_servico()
-                self.aplicar_estado_controle(estado_ctrl)
+                self.aplicar_estado_controle(estado_ctrl, coleta=True)
             else:
                 self.estado_controle_atual = construir_estado_controle_sem_servico()
                 self._atualizar_cabecalho_e_badges()
@@ -1225,6 +1280,18 @@ class JanelaAster(Adw.ApplicationWindow):
         self._backend_pendente = False
         if self._encerrando:
             return GLib.SOURCE_REMOVE
+        if self._perfil_pendente:
+            pedido = rotulo_perfil_termico(self._perfil_pendente)
+            self._perfil_pendente = None
+            if erro is not None or dados is None:
+                expirou = isinstance(erro, TimeoutError) or isinstance(
+                    getattr(erro, "__cause__", None), TimeoutError
+                )
+                motivo = "Tempo de espera esgotado." if expirou else str(erro or "")
+                self._erro_perfil = f"{pedido} não confirmado. {motivo}"
+                if isinstance(erro, PerfilNaoConfirmado):
+                    self.aplicar_estado(construir_estado_painel(erro.snapshot))
+                self._mostrar_resultado_perfil()
         if erro is not None or dados is None:
             estado_ctrl = marcar_erro_controle(
                 self.estado_controle_atual,
@@ -1295,8 +1362,40 @@ class JanelaAster(Adw.ApplicationWindow):
     def restaurar_automatico(self) -> EstadoControleUI:
         return self._executar_acao_controle("restaurar_automatico")
 
+    def _ao_selecionar_perfil_termico(self, _botao, perfil: str) -> None:
+        if not _botao.get_sensitive() or not self._controles_podem_ser_acionados():
+            return
+        self._perfil_pendente = perfil
+        self._erro_perfil = None
+        self._mostrar_resultado_perfil()
+        self._executar_acao_controle("definir_perfil_termico", (perfil,))
+
+    def _mostrar_resultado_perfil(self) -> None:
+        estado = self.estado_atual
+        if not estado:
+            return
+        ativo = estado.perfis.acer_ativo
+        if estado.desatualizado or estado.eh_simulado or not estado.perfis.acer_disponivel:
+            ativo = "sem confirmação"
+        if self._perfil_pendente:
+            pedido = rotulo_perfil_termico(self._perfil_pendente)
+            texto = f"Aguardando confirmação de {pedido}. Última leitura: {ativo}."
+        elif self._erro_perfil:
+            texto = f"{self._erro_perfil} Última leitura: {ativo}."
+        else:
+            texto = ""
+        self.aviso_perfil.set_label(texto)
+        self.aviso_perfil.set_visible(bool(texto))
+        if self._erro_perfil:
+            self.aviso_perfil.add_css_class("error")
+        else:
+            self.aviso_perfil.remove_css_class("error")
+
     def _ao_alternar_modo(self, botao: Gtk.CheckButton, chave_modo: str) -> None:
         if self._sincronizando_controles or not botao.get_active():
+            return
+        if not self._controles_podem_ser_acionados():
+            self._reverter_selecao(botao, self.botoes_modo.get(self._painel_modo_visivel))
             return
         self.seletor_modo.popdown()
         self.seletor_modo.set_label(botao.get_label())
@@ -1314,10 +1413,29 @@ class JanelaAster(Adw.ApplicationWindow):
     def _ao_selecionar_curva(self, botao: Gtk.ToggleButton, preset: str) -> None:
         if self._sincronizando_controles or not botao.get_active():
             return
+        if not self._controles_podem_ser_acionados():
+            anterior = self.botoes_curva.get(self.estado_controle_atual.preset_curva)
+            self._reverter_selecao(botao, anterior)
+            return
         self.definir_curva(preset)
 
-    def aplicar_estado_controle(self, estado: EstadoControleUI) -> None:
+    def _reverter_selecao(self, botao, anterior) -> None:
+        # GTK marca a opção antes de emitir toggled. Não confirmar um clique bloqueado.
+        self._sincronizando_controles = True
+        try:
+            if anterior is None:
+                botao.set_active(False)
+            else:
+                anterior.set_active(True)
+        finally:
+            self._sincronizando_controles = False
+
+    def aplicar_estado_controle(self, estado: EstadoControleUI, *, coleta=False) -> None:
         """Reflete um EstadoControleUI imutável nos widgets de controle."""
+        anterior = self.estado_controle_atual
+        if coleta and anterior == estado and estado.estado_confirmado and not estado.erro_controle:
+            self._atualizar_sensibilidade_controle()
+            return
         self.estado_controle_atual = estado
         self._atualizar_cabecalho_e_badges()
 
@@ -1390,6 +1508,33 @@ class JanelaAster(Adw.ApplicationWindow):
             self.caixa_erro_controle.set_visible(False)
 
         # Sincronizar botões de modo, sliders e curva com o estado confirmado pelo serviço
+        # Uma coleta sem mudança de modo não desfaz uma edição ainda não aplicada.
+        manter_edicao = (
+            coleta and anterior.estado_confirmado and estado.estado_confirmado
+            and estado.servico_ativo and not estado.emergencia_termica
+            and not estado.erro_controle and anterior.modo == estado.modo
+            and (anterior.alvo_cpu_pct, anterior.alvo_gpu_pct, anterior.preset_curva)
+            == (estado.alvo_cpu_pct, estado.alvo_gpu_pct, estado.preset_curva)
+        )
+        if not manter_edicao:
+            self._sincronizar_modo(estado)
+
+        detalhes_evento = [f"Modo: {estado.modo_texto}"]
+        if estado.preset_curva_texto:
+            detalhes_evento.append(f"Curva: {estado.preset_curva_texto}")
+        if estado.aplicado_cpu_pct is not None and estado.aplicado_gpu_pct is not None:
+            detalhes_evento.append(
+                f"Aplicado: CPU {estado.aplicado_cpu_pct}% / GPU {estado.aplicado_gpu_pct}%"
+            )
+        if estado.ultimo_evento:
+            detalhes_evento.append(estado.ultimo_evento)
+        self.linha_evento_controle.set_subtitle(" • ".join(detalhes_evento))
+        self.resumo_acao.set_label(" • ".join(detalhes_evento))
+        self.resumo_acao.set_visible(
+            not estado.estado_confirmado or estado.modo != "auto" or bool(estado.erro_controle)
+        )
+
+    def _sincronizar_modo(self, estado: EstadoControleUI) -> None:
         self._sincronizando_controles = True
         try:
             self.seletor_modo.set_label(
@@ -1415,26 +1560,13 @@ class JanelaAster(Adw.ApplicationWindow):
         finally:
             self._sincronizando_controles = False
 
-        detalhes_evento = [f"Modo: {estado.modo_texto}"]
-        if estado.preset_curva_texto:
-            detalhes_evento.append(f"Curva: {estado.preset_curva_texto}")
-        if estado.aplicado_cpu_pct is not None and estado.aplicado_gpu_pct is not None:
-            detalhes_evento.append(
-                f"Aplicado: CPU {estado.aplicado_cpu_pct}% / GPU {estado.aplicado_gpu_pct}%"
-            )
-        if estado.ultimo_evento:
-            detalhes_evento.append(estado.ultimo_evento)
-        self.linha_evento_controle.set_subtitle(" • ".join(detalhes_evento))
-        self.resumo_acao.set_label(" • ".join(detalhes_evento))
-        self.resumo_acao.set_visible(
-            not estado.estado_confirmado or estado.modo != "auto" or bool(estado.erro_controle)
-        )
-
     def _controles_podem_ser_acionados(self) -> bool:
+        return not self._backend_pendente and self._status_valido()
+
+    def _status_valido(self) -> bool:
         estado = self.estado_controle_atual
         return bool(
-            not self._backend_pendente
-            and self.cliente_controle is not None
+            self.cliente_controle is not None
             and telemetria_termica_valida(self.estado_atual)
             and not estado.eh_simulado
             and estado.estado_confirmado
@@ -1445,7 +1577,10 @@ class JanelaAster(Adw.ApplicationWindow):
         )
 
     def _atualizar_sensibilidade_controle(self) -> None:
-        habilitado = self._controles_podem_ser_acionados()
+        # Durante a leitura, a última confirmação ainda válida mantém a aparência.
+        # O bloqueio de envio é imediato em _controles_podem_ser_acionados e
+        # _executar_acao_controle. Expiração, erro e escritas desabilitam também o GTK.
+        habilitado = (self._coletando or not self._backend_pendente) and self._status_valido()
         if self.seletor_modo is not None:
             self.seletor_modo.set_sensitive(habilitado)
         for botao in self.botoes_modo.values():
@@ -1459,6 +1594,15 @@ class JanelaAster(Adw.ApplicationWindow):
             self.botao_aplicar_manual.set_sensitive(habilitado)
         if self.botao_restaurar_auto is not None:
             self.botao_restaurar_auto.set_sensitive(habilitado)
+        perfis = self.estado_atual.perfis if self.estado_atual is not None else None
+        permitir_perfis = bool(
+            habilitado
+            and getattr(self.cliente_controle, "suporta_perfil_termico", False)
+            and perfis and perfis.acer_disponivel
+            and self.estado_controle_atual.modo == "auto"
+        )
+        for botao, chave in self.indicadores_perfil.values():
+            botao.set_sensitive(bool(permitir_perfis and chave in perfis.acer_opcoes))
 
     def _ao_expirar_validade(self) -> bool:
         self._atualizar_sensibilidade_controle()
@@ -1478,14 +1622,9 @@ class JanelaAster(Adw.ApplicationWindow):
         ctrl = self.estado_controle_atual
 
         simulado = estado.eh_simulado or (ctrl.cliente_configurado and ctrl.eh_simulado)
-        modo = "Somente leitura" if simulado else "Leitura real • Somente leitura"
-        if (
-            ctrl.estado_confirmado and ctrl.servico_ativo
-            and not simulado and telemetria_termica_valida(estado)
-        ):
-            modo = f"Controle ativo • {ctrl.modo_texto}"
-        horario = "Desatualizado" if estado.desatualizado else "Atualizado"
-        self.titulo_janela.set_subtitle(f"{modo} • {horario} às {estado.horario_texto}")
+        # A barra de título mantém apenas o nome; estado e horário já aparecem
+        # nos badges do painel, sem repetir a faixa estreita acima do dashboard.
+        self.titulo_janela.set_subtitle("")
 
         # Banner superior prioriza erro de coleta, depois emergência térmica, depois modo simulado
         prefixo = "Simulação • " if simulado else ""
@@ -1565,6 +1704,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self._atualizar_ventoinhas(estado.ventoinhas)
 
         # Perfis separados
+        self._mostrar_resultado_perfil()
         perfis = estado.perfis
         if perfis.tem_conflito and perfis.conflito_texto:
             self.rotulo_conflito.set_label(perfis.conflito_texto)
@@ -1572,15 +1712,18 @@ class JanelaAster(Adw.ApplicationWindow):
         else:
             self.caixa_conflito.set_visible(False)
 
-        for nome, indicador in self.indicadores_perfil.items():
+        for nome, (indicador, chave) in self.indicadores_perfil.items():
             ativo = (
                 perfis.acer_disponivel and not estado.eh_simulado
-                and not estado.desatualizado and nome == perfis.acer_ativo
+                and not estado.desatualizado
+                and nome == perfis.acer_ativo
             )
             indicador.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [f"{nome}, ativo, somente leitura" if ativo else f"{nome}, sem ajuste disponível"],
+                [f"{nome}, ativo" if ativo else f"{nome}, selecione para solicitar alteração"],
             )
+            if ativo == indicador.has_css_class("active-profile"):
+                continue
             if ativo:
                 indicador.add_css_class("active-profile")
             else:
@@ -1620,99 +1763,102 @@ class JanelaAster(Adw.ApplicationWindow):
         bat = estado.bateria
         self.valor_bateria_carga.set_label(bat.resumo_carga)
         self.valor_resumo_bateria.set_label(bat.resumo_carga)
-        self.linha_bateria_carga.set_subtitle(
-            "Leitura da bateria do notebook" if bat.presente else "Nenhuma bateria detectada"
-        )
-        self.valor_bateria_ac.set_label(bat.alimentacao_texto)
-        self.valor_bateria_saude.set_label(bat.saude_potencia_texto)
+        self.linha_bateria_carga.set_subtitle("")
+        self.valor_bateria_ac.set_label({
+            "Conectado à tomada (AC)": "Conectada",
+            "Operando na bateria": "Desconectada",
+        }.get(bat.alimentacao_texto, bat.alimentacao_texto))
+        self.valor_bateria_saude.set_label(bat.saude_texto)
+        self.valor_bateria_potencia.set_label(bat.potencia_texto)
+        self.valor_limite_carga.set_label(bat.limite_carga_texto.split(" / ")[0].split(" (somente")[0])
 
         # Recursos opcionais
-        self.linha_rgb.set_subtitle(estado.recursos_opcionais.rgb_texto)
-        self.linha_limite_carga.set_subtitle(estado.recursos_opcionais.limite_carga_texto)
+        self.valor_rgb.set_label(estado.recursos_opcionais.rgb_texto.split(" / ")[0].split(" — ")[0])
 
         # Equipamento e avisos
         eq = estado.equipamento
-        self.linha_modelo.set_title(eq.modelo_texto)
-        self.linha_modelo.set_subtitle(eq.bios_kernel_texto)
-        self.linha_driver.set_subtitle(f"{eq.driver_acer_texto} • {eq.secure_boot_texto}")
-        self.linha_dgpu.set_subtitle(eq.dgpu_texto)
+        self.linha_modelo.set_subtitle(f"{eq.modelo_texto} • {eq.bios_kernel_texto}")
+        self.valor_dgpu.set_label(eq.dgpu_texto.removesuffix(" (economia de energia)"))
+        self.valor_dgpu.set_tooltip_text(eq.dgpu_texto)
+        self.valor_driver.set_label(
+            "Presente" if eq.driver_acer_texto.endswith("ativo") else "Ausente"
+        )
+        self.valor_secure_boot.set_label(
+            eq.secure_boot_texto.removeprefix("Secure Boot ").capitalize()
+        )
         self._atualizar_avisos(estado.avisos)
         self._atualizar_sensibilidade_controle()
 
     def _atualizar_sensores(self, sensores: tuple[ItemSensorUI, ...]) -> None:
         assert self.caixa_sensores is not None
-        while (filho := self.caixa_sensores.get_first_child()) is not None:
-            interno = filho.get_child() if isinstance(filho, Gtk.FlowBoxChild) else filho
-            self.caixa_sensores.remove(interno)
-        self.cartoes_sensor.clear()
+        leituras = {sensor.chave: sensor for sensor in sensores}
+        # Ausência em uma coleta não altera a composição nem preserva números antigos.
+        nomes = {"cpu": "Processador", "sistema": "Sistema", "gpu": "GPU"}
+        for chave in (*nomes, *leituras):
+            if chave not in self._sensores_ui:
+                self._criar_sensor(chave)
 
-        if not sensores:
-            vazio = Gtk.Label(label="Nenhum sensor térmico foi reportado nesta coleta.")
-            vazio.set_wrap(True)
-            vazio.set_xalign(0.0)
-            vazio.add_css_class("aster-metric-muted")
-            self.caixa_sensores.append(vazio)
-            return
-
-        ordem = {"cpu": 0, "sistema": 1, "gpu": 2}
-        for sensor in sorted(sensores, key=lambda item: ordem.get(item.chave, 3)):
-            cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            cartao.set_size_request(140, -1)
-            cartao.set_hexpand(True)
-            cartao.add_css_class("aster-metric-card")
-            cartao.update_property([Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel])
-
-            rotulo = Gtk.Label(label="GPU" if sensor.chave == "gpu" else sensor.rotulo)
-            rotulo.set_xalign(0.5)
-            rotulo.set_wrap(True)
-            rotulo.add_css_class("aster-metric-title")
-
-            grafico = Gtk.DrawingArea()
-            grafico.set_content_width(140)
-            grafico.set_content_height(138)
-            grafico.set_hexpand(True)
-            grafico.add_css_class("aster-gauge")
-            temp = sensor.temperatura_c if sensor.disponivel else None
-            grafico.set_draw_func(self._desenhar_arco, temp)
-            grafico.update_property(
-                [Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel]
-            )
-            valor = Gtk.Label(label=sensor.valor_texto)
-            valor.set_halign(Gtk.Align.CENTER)
-            valor.set_valign(Gtk.Align.CENTER)
-            valor.set_margin_top(20)
-            valor.set_wrap(True)
-            valor.add_css_class(
-                "aster-metric-value" if sensor.disponivel else "aster-metric-muted"
-            )
+        for chave in self._sensores_ui:
+            sensor = leituras.get(chave)
+            anterior = self._ultimos_sensores.get(chave)
+            if sensor is None:
+                nome = anterior.rotulo if anterior else nomes.get(chave, chave)
+                sensor = ItemSensorUI(
+                    chave=chave, rotulo=nome, valor_texto="Indisponível",
+                    detalhe="Sem leitura nesta coleta", badge_texto=None,
+                    disponivel=False, nivel_alerta="indisponivel",
+                    rotulo_acessivel=f"{nome}: sem leitura nesta coleta",
+                )
+            if sensor == anterior:
+                continue
+            self._ultimos_sensores[chave] = sensor
+            cartao, grafico, valor, rotulo, detalhe = self._sensores_ui[sensor.chave]
+            for widget in (cartao, grafico):
+                widget.update_property([Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel])
+            cartao.set_tooltip_text(sensor.detalhe)
+            rotulo.set_label("GPU" if sensor.chave == "gpu" else sensor.rotulo)
+            grafico.queue_draw()
+            detalhe.set_visible(not sensor.disponivel)
             if sensor.disponivel:
-                valor.add_css_class("aster-gauge-reading")
                 numero = GLib.markup_escape_text(sensor.valor_texto.removesuffix("°C").strip())
+                classes = ["aster-metric-value", "aster-gauge-reading"]
                 if len(numero) > 3:
-                    valor.add_css_class("aster-gauge-decimal")
+                    classes.append("aster-gauge-decimal")
+                valor.set_css_classes(classes)
                 valor.set_markup(f'{numero}<span size="48%"> °C</span>')
-            overlay_gauge = Gtk.Overlay()
-            overlay_gauge.set_child(grafico)
-            overlay_gauge.add_overlay(valor)
-            overlay_gauge.set_measure_overlay(valor, False)
-            cartao.append(overlay_gauge)
-            cartao.append(rotulo)
-
-            detalhe = Gtk.Label(label=sensor.detalhe)
-            detalhe.set_justify(Gtk.Justification.CENTER)
-            detalhe.set_max_width_chars(16)
-            if sensor.chave == "gpu" and sensor.badge_texto == "Suspensa":
-                detalhe.set_label("GPU suspensa")
-                detalhe.set_tooltip_text(sensor.detalhe)
-            detalhe.set_xalign(0.5)
-            detalhe.set_wrap(True)
-            detalhe.add_css_class("caption")
-            if not sensor.disponivel:
-                cartao.append(detalhe)
             else:
-                cartao.set_tooltip_text(sensor.detalhe)
-            self.caixa_sensores.append(cartao)
-            self.cartoes_sensor.append(cartao)
+                valor.set_css_classes(["aster-metric-muted"])
+                valor.set_text(sensor.valor_texto)
+                texto = sensor.detalhe
+                if sensor.chave == "gpu":
+                    texto = "GPU suspensa" if sensor.badge_texto == "Suspensa" else "Sem leitura nesta coleta"
+                detalhe.set_label(texto)
+
+    def _criar_sensor(self, chave: str) -> None:
+        cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+        cartao.set_size_request(140, -1)
+        cartao.add_css_class("aster-metric-card")
+        grafico = Gtk.DrawingArea(content_width=140, content_height=138, hexpand=True)
+        grafico.add_css_class("aster-gauge")
+        grafico.set_draw_func(self._desenhar_sensor, chave)
+        valor = Gtk.Label(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_top=20, wrap=True)
+        overlay = Gtk.Overlay(child=grafico)
+        overlay.add_overlay(valor)
+        cartao.append(overlay)
+        rotulo = Gtk.Label(wrap=True)
+        rotulo.add_css_class("aster-metric-title")
+        cartao.append(rotulo)
+        detalhe = Gtk.Label(justify=Gtk.Justification.CENTER, max_width_chars=16, wrap=True)
+        detalhe.add_css_class("caption")
+        cartao.append(detalhe)
+        self.caixa_sensores.append(cartao)
+        self.cartoes_sensor.append(cartao)
+        self._sensores_ui[chave] = cartao, grafico, valor, rotulo, detalhe
+
+    def _desenhar_sensor(self, area, contexto, largura, altura, chave):
+        sensor = self._ultimos_sensores[chave]
+        self._desenhar_arco(area, contexto, largura, altura,
+                            sensor.temperatura_c if sensor.disponivel else None)
 
     @staticmethod
     def _desenhar_nivel(area, cr, largura, altura, nivel):
@@ -1801,16 +1947,8 @@ class JanelaAster(Adw.ApplicationWindow):
         while self._amostras_historico and self._amostras_historico[0][0] < limite:
             self._amostras_historico.popleft()
 
-    def _ao_escolher_periodo(self, botao: Gtk.ToggleButton, minutos: int) -> None:
-        if not botao.get_active():
-            return
-        self._periodo_historico_minutos = minutos
-        if self.eixo_historico is not None:
-            self.eixo_historico.set_label(f"Há {minutos} min")
-        self._atualizar_resumo_historico()
-
     def _amostras_periodo(self) -> list[tuple[float, dict[str, float]]]:
-        limite = time.time() - self._periodo_historico_minutos * 60
+        limite = time.time() - MAX_IDADE_HISTORICO_SEGUNDOS
         return [item for item in self._amostras_historico if item[0] >= limite]
 
     def _atualizar_resumo_historico(self) -> None:
@@ -1877,8 +2015,8 @@ class JanelaAster(Adw.ApplicationWindow):
             contexto.move_to(x0, y)
             contexto.line_to(x1, y)
             contexto.stroke()
-        inicio = time.time() - self._periodo_historico_minutos * 60
         fim = time.time()
+        inicio = fim - MAX_IDADE_HISTORICO_SEGUNDOS
         largura_plot, altura_plot = x1 - x0, y1 - y0
         cores = {
             "cpu": (0.72, 0.62, 1.0, 1.0) if tema_escuro else (0.31, 0.21, 0.74, 1.0),
@@ -1945,6 +2083,9 @@ class JanelaAster(Adw.ApplicationWindow):
         leituras = {item.chave: item for item in ventoinhas}
         for chave, (_, linha, rpm) in self.canais.items():
             item = leituras.get(chave)
+            if chave in self._ultimas_ventoinhas and self._ultimas_ventoinhas[chave] == item:
+                continue
+            self._ultimas_ventoinhas[chave] = item
             nome = f"Ventoinha {chave.upper()}"
             linha.set_title(chave.upper())
             detalhe = item.detalhe if item else "Canal não reportado"
@@ -1995,15 +2136,14 @@ class JanelaAster(Adw.ApplicationWindow):
         contexto.restore()
 
     def _atualizar_avisos(self, avisos: tuple[str, ...]) -> None:
-        for linha in self._linhas_avisos:
-            self.grupo_equipamento.remove(linha)
-        self._linhas_avisos.clear()
-
-        for indice, aviso in enumerate(avisos, start=1):
-            titulo = "Aviso da coleta" if len(avisos) == 1 else f"Aviso {indice}"
-            linha = _criar_linha_informativa(titulo, aviso)
-            self.grupo_equipamento.add(linha)
-            self._linhas_avisos.append(linha)
+        while len(self._linhas_avisos) > len(avisos):
+            self.detalhes_leitura.remove(self._linhas_avisos.pop())
+        for indice, aviso in enumerate(avisos):
+            if indice == len(self._linhas_avisos):
+                linha = _criar_linha_informativa("Aviso da coleta")
+                self.detalhes_leitura.add(linha)
+                self._linhas_avisos.append(linha)
+            self._linhas_avisos[indice].set_subtitle(aviso)
 
     def _ao_temporizador(self) -> bool:
         self.atualizar_agora()

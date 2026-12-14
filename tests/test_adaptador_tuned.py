@@ -200,7 +200,7 @@ class TesteAdaptadorTuneD(unittest.TestCase):
         conflito_1 = avaliar_conflito_perfis(acer_turbo, tuned_economia)
         self.assertIsNotNone(conflito_1)
         self.assertIn("Economia de energia", conflito_1 or "")
-        self.assertIn("Turbo", conflito_1 or "")
+        self.assertIn("Desempenho", conflito_1 or "")
         self.assertIn("Nenhuma alteração", conflito_1 or "")
 
         conflito_2 = avaliar_conflito_perfis(acer_silencioso, tuned_desempenho)

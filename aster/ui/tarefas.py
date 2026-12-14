@@ -77,6 +77,14 @@ def controles_asterd_permitidos(
     )
 
 
+class PerfilNaoConfirmado(RuntimeError):
+    """Transporta a releitura efetiva sem tratar o pedido como sucesso."""
+
+    def __init__(self, snapshot: SnapshotSistema):
+        super().__init__("O firmware não confirmou o perfil solicitado na leitura posterior.")
+        self.snapshot = snapshot
+
+
 def executar_acao_validada(
     provedor: ProvedorLeitura,
     cliente: ProtocoloClienteControle,
@@ -111,7 +119,25 @@ def executar_acao_validada(
     ):
         raise RuntimeError("Ação bloqueada: o serviço real não confirmou um estado ativo.")
 
+    if metodo == "definir_perfil_termico" and (
+        status.modo != "auto" or not snapshot.perfil_termico.disponivel
+        or argumentos[0] not in snapshot.perfil_termico.opcoes
+        or not getattr(cliente, "suporta_perfil_termico", False)
+    ):
+        raise RuntimeError("Perfil indisponível ou controle fora do modo automático.")
+    if not telemetria_termica_valida(telemetria):
+        raise RuntimeError("A leitura expirou durante a consulta ao serviço.")
     resultado = getattr(cliente, metodo)(*argumentos)
+    if metodo == "definir_perfil_termico":
+        # O destaque só deve mudar depois de uma nova leitura do valor efetivo do driver.
+        snapshot = provedor.coletar_snapshot()
+        telemetria = construir_estado_painel(snapshot)
+        if not telemetria_termica_valida(telemetria):
+            raise RuntimeError(
+                "Perfil enviado, mas a leitura térmica posterior não pôde ser confirmada."
+            )
+        if not snapshot.perfil_termico.disponivel or snapshot.perfil_termico.ativo != argumentos[0]:
+            raise PerfilNaoConfirmado(snapshot)
     resultado_ui = construir_estado_controle(resultado)
     if (
         resultado.origem != "real"

@@ -74,6 +74,7 @@ class EstadoPerfisUI:
     acer_ativo: str
     acer_fonte: str
     acer_opcoes_texto: str
+    acer_opcoes: tuple[str, ...]
     acer_disponivel: bool
     acer_motivo: str | None
     sistema_ativo: str
@@ -91,6 +92,8 @@ class EstadoBateriaUI:
     resumo_carga: str
     alimentacao_texto: str
     saude_potencia_texto: str
+    saude_texto: str
+    potencia_texto: str
     limite_carga_texto: str
 
 
@@ -295,6 +298,7 @@ def _construir_perfis(
         acer_ativo=perfil_termico.rotulo_ativo if perfil_termico.disponivel else "Indisponível",
         acer_fonte=perfil_termico.fonte or "Indisponível",
         acer_opcoes_texto=acer_opcoes,
+        acer_opcoes=perfil_termico.opcoes,
         acer_disponivel=perfil_termico.disponivel,
         acer_motivo=perfil_termico.motivo_indisponivel,
         sistema_ativo=energia_sistema.rotulo_ativo if energia_sistema.disponivel else "Indisponível",
@@ -314,6 +318,8 @@ def _construir_bateria(bateria: EstadoBateria) -> EstadoBateriaUI:
             resumo_carga="Bateria ausente ou não detectada",
             alimentacao_texto="Indisponível",
             saude_potencia_texto="Saúde e potência indisponíveis",
+            saude_texto="Indisponível",
+            potencia_texto="Indisponível",
             limite_carga_texto=TEXTO_RECURSO_AUSENTE_CICLO_1,
         )
 
@@ -331,11 +337,13 @@ def _construir_bateria(bateria: EstadoBateria) -> EstadoBateriaUI:
     else:
         alimentacao = "Indisponível"
 
+    saude = f"{_formatar_numero_pt(bateria.saude_pct)}%" if bateria.saude_pct is not None else "Indisponível"
+    potencia = f"{_formatar_numero_pt(bateria.potencia_w)} W" if bateria.potencia_w is not None else "Indisponível"
     partes_sp: list[str] = []
     if bateria.saude_pct is not None:
-        partes_sp.append(f"Saúde: {_formatar_numero_pt(bateria.saude_pct)}%")
+        partes_sp.append(f"Saúde: {saude}")
     if bateria.potencia_w is not None:
-        partes_sp.append(f"Potência: {_formatar_numero_pt(bateria.potencia_w)} W")
+        partes_sp.append(f"Potência: {potencia}")
     saude_potencia = " • ".join(partes_sp) if partes_sp else "Saúde e potência indisponíveis"
 
     if bateria.limite_carga_suportado and bateria.limite_carga_pct is not None:
@@ -350,6 +358,8 @@ def _construir_bateria(bateria: EstadoBateria) -> EstadoBateriaUI:
         resumo_carga=resumo_carga,
         alimentacao_texto=alimentacao,
         saude_potencia_texto=saude_potencia,
+        saude_texto=saude,
+        potencia_texto=potencia,
         limite_carga_texto=limite,
     )
 

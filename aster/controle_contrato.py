@@ -31,6 +31,7 @@ COMANDOS_SOCKET_PERMITIDOS: frozenset[str] = frozenset(
         "set_fan_max",
         "set_fan_manual",
         "set_fan_curve",
+        "set_thermal_profile",
         "restore_auto",
     }
 )
@@ -263,4 +264,8 @@ class ProtocoloClienteControle(Protocol):
 
     def restaurar_automatico(self) -> EstadoControleVentoinhas:
         """Atalho de recuperação imediata para o controle do firmware."""
+        ...
+
+    def definir_perfil_termico(self, perfil: str) -> EstadoControleVentoinhas:
+        """Define um perfil Acer permitido pela interface platform-profile."""
         ...
