@@ -18,8 +18,8 @@ preferencesgroup > label.title,
 
 .aster-brand-banner {
   background-image: url("assets/fundo-0.svg");
-  background-size: 570px 144px;
-  padding: 1em 1.2em;
+  background-size: contain;
+  padding: 2.25em 1.8em;
   border: 1px solid alpha(#ffffff, 0.20);
   border-radius: 1.1em;
   background-color: #5036bd;
@@ -39,18 +39,19 @@ preferencesgroup > label.title,
   background-color: alpha(#201746, 0.40);
 }
 
-.aster-theme-selector togglebutton {
-  min-width: 2.2em;
-  min-height: 2.2em;
+.aster-theme-selector button {
+  min-width: 2em;
+  min-height: 2em;
   padding: 0.25em;
   color: #f5f6ff;
   background-color: transparent;
   border-color: transparent;
 }
 
-.aster-theme-selector togglebutton:checked {
+.aster-theme-selector button:checked {
   color: #f5f6ff;
-  background-color: #382780;
+  background-color: #6549cc;
+  border-color: #c3b6ff;
 }
 
 .aster-status-bar {
@@ -109,7 +110,7 @@ preferencesgroup > label.title,
 }
 
 .aster-dashboard-card {
-  padding: 1em;
+  padding: 1.25em 1.4em;
   border: 1px solid alpha(currentColor, 0.13);
   border-radius: 1.1em;
   background-color: @card_bg_color;
@@ -124,7 +125,7 @@ preferencesgroup > label.title,
     radial-gradient(ellipse 16% 35% at 81% 55%, #5036bd 12%, alpha(#5036bd, 0)),
     url("assets/temperaturas.svg");
   background-size: 100% 100%;
-  padding: 0.65em;
+  padding: 0.85em 1.5em;
   border: 1px solid #715dc9;
   border-radius: 1.15em;
   background-color: #5036bd;
@@ -182,8 +183,12 @@ preferencesgroup > label.title,
   font-weight: 700;
 }
 
+.aster-gauge-decimal {
+  font-size: 1.8em;
+}
+
 .aster-fan-card {
-  padding: 0.85em 1em;
+  padding: 1.1em 1.4em;
   border: 1px solid alpha(currentColor, 0.14);
   border-radius: 1.1em;
   background-color: @card_bg_color;
@@ -279,25 +284,69 @@ togglebutton:focus-visible {
   background-color: @card_bg_color;
 }
 
-.aster-profiles > flowboxchild {
-  padding: 0;
-  opacity: 1;
+.aster-profile {
+  padding: 0.95em 0.35em;
+  border: 1px solid transparent;
+  font-weight: 600;
+  border-radius: 0.75em;
   color: @card_fg_color;
 }
 
-.aster-profile {
-  padding: 0.8em 0.5em;
-  font-weight: 600;
-  border-radius: 0.75em;
-  color: alpha(@card_fg_color, 0.77);
-}
-
 .aster-profile.active-profile {
+  border-color: #b59afa;
   color: white;
   background-color: #5939c9;
 }
 
-.aster-period:checked,
+.aster-periods {
+  background-color: alpha(currentColor, 0.08);
+  padding: 4px;
+  border-radius: 13px;
+}
+.aster-period {
+  background: transparent;
+  padding: 4px 9px;
+  min-height: 26px;
+  min-width: 0;
+  border-radius: 9px;
+}
+.aster-period:checked {
+  background-color: #aa89ff;
+  color: #19191c;
+}
+.aster-state .aster-metric-value {
+  font-size: 1em;
+  font-weight: 400;
+}
+.aster-state list.boxed-list {
+  background: transparent;
+  box-shadow: none;
+}
+.aster-state row {
+  padding: 0;
+  min-height: 62px;
+}
+.aster-fan-card .aster-metric-value {
+  font-size: 1.52em;
+}
+.aster-dashboard-card .title, .aster-fan-card .title {
+  font-family: "Space Grotesk", sans-serif;
+}
+.aster-dashboard-card > box > box > box > label.h4,
+.aster-fan-card preferencesgroup > box > box > box > label.h4 {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.3em;
+}
+.aster-window:not(.aster-chart-light) {
+  background-color: #19191c;
+}
+.aster-window:not(.aster-chart-light) .aster-profiles,
+.aster-window:not(.aster-chart-light) .aster-fan-card,
+.aster-window:not(.aster-chart-light) .aster-dashboard-card {
+  background-color: #211f2c;
+  border-color: #3c394b;
+}
+
 .aster-fan-card button.suggested-action,
 .aster-fan-card button:checked,
 .aster-fan-card scale highlight {
