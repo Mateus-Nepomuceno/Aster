@@ -43,6 +43,14 @@ class ProvedorFalhaNaSegundaColeta:
 
 
 class TesteModeloPainel(unittest.TestCase):
+    def test_heat_mantem_gradiente_violeta_branco_e_limites(self):
+        from aster.ui.janela import _cor_heat
+
+        self.assertEqual(_cor_heat(45), (195 / 255, 176 / 255, 1.0, 1.0))
+        self.assertEqual(_cor_heat(85), (1.0, 1.0, 1.0, 1.0))
+        self.assertEqual(_cor_heat(10), _cor_heat(45))
+        self.assertEqual(_cor_heat(100), _cor_heat(85))
+
     def test_todos_cenarios_ficticios_sinalizam_simulacao_e_somente_leitura(self):
         for cenario in CENARIOS_DISPONIVEIS:
             with self.subTest(cenario=cenario):
@@ -233,6 +241,60 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         )
         self.assertEqual(app.get_application_id(), APP_ID)
 
+    def test_composicao_aster_e_tema_em_colunas_sem_controles_de_perfil(self):
+        from aster.ui.janela import JanelaAster
+
+        janela = JanelaAster(
+            application=self.app,
+            provedor=ProvedorFicticio("gpu_suspensa"),
+            intervalo_segundos=0,
+        )
+        try:
+            self._aguardar_coleta(janela)
+            self.assertIs(janela.grupo_sensores.get_parent(), janela.coluna_principal)
+            self.assertIs(janela.grupo_ventoinhas.get_parent(), janela.cartao_ventoinhas)
+            self.assertIs(janela.grupo_controle.get_parent(), janela.cartao_ventoinhas)
+            self.assertIs(janela.grupo_historico.get_parent(), janela.coluna_secundaria)
+            self.assertIs(janela.grupo_perfis.get_parent(), janela.coluna_secundaria)
+            self.assertFalse(janela.detalhes_expander.get_expanded())
+            self.assertTrue(janela.botoes_tema["sistema"].get_active())
+            self.assertTrue(janela.botoes_tema["claro"].get_can_focus())
+            self.assertTrue(janela.botoes_tema["escuro"].get_can_focus())
+            gerente_tema = self.Adw.StyleManager.get_default()
+            janela.botoes_tema["claro"].set_active(True)
+            self.assertEqual(gerente_tema.get_color_scheme(), self.Adw.ColorScheme.FORCE_LIGHT)
+            janela.botoes_tema["sistema"].set_active(True)
+            self.assertEqual(gerente_tema.get_color_scheme(), self.Adw.ColorScheme.DEFAULT)
+        finally:
+            janela.destroy()
+
+    def test_medidor_e_historico_renderizam_em_contexto_cairo_isolado(self):
+        import cairo
+        from aster.ui.janela import JanelaAster
+
+        janela = JanelaAster(
+            application=self.app,
+            provedor=ProvedorFicticio("gpu_suspensa"),
+            intervalo_segundos=0,
+        )
+        try:
+            agora = time.time()
+            janela._amostras_historico.extend(
+                (
+                    (agora - 8, {"cpu": 55.0, "sistema": 48.0}),
+                    (agora - 4, {"cpu": 61.0, "sistema": 52.0}),
+                    (agora, {"cpu": 58.0, "sistema": 50.0}),
+                )
+            )
+            superficie = cairo.ImageSurface(cairo.FORMAT_ARGB32, 360, 180)
+            contexto = cairo.Context(superficie)
+            janela._desenhar_historico(None, contexto, 360, 180, None)
+            JanelaAster._desenhar_arco(None, contexto, 200, 138, 74.0)
+            superficie.flush()
+            self.assertTrue(any(superficie.get_data()))
+        finally:
+            janela.destroy()
+
     def test_instanciacao_janela_todos_cenarios_sem_controles_escrita(self):
         from aster.ui.app import carregar_css_padrao
         from aster.ui.janela import JanelaAster
@@ -277,10 +339,9 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
                     widgets = _percorrer_widgets(janela)
                     for widget in widgets:
                         self.assertNotIsInstance(widget, tipos_escrita_proibidos)
-                    self.assertIs(janela.seletor_tema, next(
-                        widget for widget in widgets if isinstance(widget, self.Gtk.DropDown)
-                    ))
-                    self.assertEqual(janela.seletor_tema.get_selected(), 0)
+                    self.assertTrue(janela.botoes_tema["sistema"].get_active())
+                    self.assertEqual(set(janela.botoes_tema), {"sistema", "claro", "escuro"})
+                    self.assertIsNotNone(janela.banner_marca)
                 finally:
                     janela.destroy()
 
