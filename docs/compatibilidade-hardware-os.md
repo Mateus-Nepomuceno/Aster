@@ -1,10 +1,10 @@
 # Compatibilidade de hardware e sistema operacional
 
-Revisado em 13/12/2026. Este documento separa o que foi observado no equipamento de inferências sobre outros modelos e sistemas. “Não validado” significa que não há evidência suficiente para declarar suporte.
+Revisado em 13/12/2026. O projeto passou a se chamar Aster; referências a Nitrofin nos relatórios de Ciclo 1/2 são históricas. Este documento separa observações do equipamento de inferências sobre outros modelos e sistemas. “Não validado” significa que não há evidência suficiente para declarar suporte.
 
 ## Matriz de compatibilidade
 
-| Hardware e sistema | Evidência disponível | Declaração do Nitrofin |
+| Hardware e sistema | Evidência disponível | Declaração do Aster |
 |---|---|---|
 | Acer Nitro AN515-58 + instalação identificada nos registros como Bluefin LTS 10 | Coleta real somente leitura e um ensaio real reportado de Máximo por 5 s, com aumento de RPM e retorno confirmado a `auto`. | **Única combinação de hardware e sistema validada.** O ensaio valida apenas essa execução curta e sua restauração; não valida controle manual, curvas ou operação prolongada. |
 | Outros Acer Nitro, Predator ou modelos Acer | Não há matriz de modelos, mapeamento de canais nem validação de sensores por modelo. | **Não validado; suporte não declarado.** A semelhança de nome ou de geração não garante os mesmos canais, sensores ou comportamento de firmware. |

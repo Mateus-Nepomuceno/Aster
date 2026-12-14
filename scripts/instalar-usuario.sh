@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nitrofin — instalador reversível em espaço de usuário (Ciclo 1: somente leitura)
+# Aster — instalador reversível em espaço de usuário (monitoramento local)
 #
 # Uso:
 #   ./scripts/instalar-usuario.sh [--prefix DIR]
@@ -16,28 +16,28 @@
 
 set -euo pipefail
 
-APP_ID="io.github.mateusnepomuceno.Nitrofin"
+APP_ID="io.github.mateusnepomuceno.Aster"
 ACTION="install"
 DRY_RUN=0
 HOTKEY_ACTION=""
-# Padrão segue hierarquia ~/.local (bin/, lib/nitrofin/, share/...)
+# Padrão segue hierarquia ~/.local (bin/, lib/aster/, share/...)
 PREFIX="${HOME}/.local"
 
 usage() {
     cat <<'EOF'
-Nitrofin — empacotamento reversível em espaço de usuário
+Aster — empacotamento reversível em espaço de usuário
 
 Opções:
   --prefix DIR   Diretório de destino (padrão: ~/.local)
   --update       Atualiza uma instalação existente mantendo a remoção limpa
   --uninstall    Remove completamente os arquivos instalados pelo manifesto
   --dry-run      Mostra as operações sem alterar nenhum arquivo
-  --enable-nitrosense-shortcut   Registra XF86Launch1 como atalho do Nitrofin no GNOME
-  --disable-nitrosense-shortcut  Remove somente o atalho registrado pelo Nitrofin
+  --enable-nitrosense-shortcut   Registra XF86Launch1 como atalho do Aster no GNOME
+  --disable-nitrosense-shortcut  Remove somente o atalho registrado pelo Aster
   -h, --help     Exibe esta ajuda
 
 Aviso: não edite atalhos personalizados nas Configurações do GNOME ao mesmo tempo
-que ativa, desativa ou remove o atalho Nitrofin; a lista não tem gravação condicional.
+que ativa, desativa ou remove o atalho Aster; a lista não tem gravação condicional.
 EOF
 }
 
@@ -100,17 +100,17 @@ esac
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
-LIBDIR="$RESOLVED_PREFIX/lib/nitrofin"
+LIBDIR="$RESOLVED_PREFIX/lib/aster"
 BINDIR="$RESOLVED_PREFIX/bin"
 APPDIR="$RESOLVED_PREFIX/share/applications"
 ICONDIR="$RESOLVED_PREFIX/share/icons/hicolor/scalable/apps"
-STATEDIR="$RESOLVED_PREFIX/share/nitrofin"
+STATEDIR="$RESOLVED_PREFIX/share/aster"
 MANIFEST="$STATEDIR/manifest.txt"
 
 DESKTOP_FILE="$APPDIR/$APP_ID.desktop"
 ICON_FILE="$ICONDIR/$APP_ID.svg"
-BIN_UI="$BINDIR/nitrofin"
-BIN_DIAG="$BINDIR/nitrofin-diag"
+BIN_UI="$BINDIR/aster"
+BIN_DIAG="$BINDIR/aster-diag"
 HOTKEY_TOOL="$STATEDIR/atalho-gnome.py"
 HOTKEY_MARKER="$STATEDIR/nitrosense-hotkey-enabled"
 
@@ -120,7 +120,7 @@ if [ -n "$HOTKEY_ACTION" ]; then
         exit 0
     fi
     if [ ! -x "$BIN_UI" ] || [ ! -f "$HOTKEY_TOOL" ]; then
-        echo "Erro: instale o Nitrofin neste prefixo antes de configurar o atalho." >&2
+        echo "Erro: instale o Aster neste prefixo antes de configurar o atalho." >&2
         exit 1
     fi
     echo "Aviso: não edite atalhos GNOME simultaneamente durante esta operação."
@@ -135,16 +135,16 @@ if [ "$ACTION" = "uninstall" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "[dry-run] Removeria: $BIN_UI $BIN_DIAG $DESKTOP_FILE $ICON_FILE $LIBDIR $STATEDIR"
         if [ -f "$HOTKEY_MARKER" ]; then
-            echo "[dry-run] Também removeria o atalho Nitrofin XF86Launch1, se a entrada não tiver sido editada."
+            echo "[dry-run] Também removeria o atalho Aster XF86Launch1, se a entrada não tiver sido editada."
         fi
         exit 0
     fi
-    # O helper só remove o binding Nitrofin se nome, comando e tecla ainda
+    # O helper só remove o binding Aster se nome, comando e tecla ainda
     # corresponderem ao que ele registrou. Se o usuário o editou, aborta e
     # preserva a instalação para evitar apagar uma configuração alheia.
     if [ -f "$HOTKEY_MARKER" ]; then
         if [ ! -f "$HOTKEY_TOOL" ] || [ ! -x "$BIN_UI" ]; then
-            echo "Erro: atalho Nitrofin marcado, mas o helper ou launcher está ausente; instalação preservada." >&2
+            echo "Erro: atalho Aster marcado, mas o helper ou launcher está ausente; instalação preservada." >&2
             exit 1
         fi
         python3 -B "$HOTKEY_TOOL" disable "$BIN_UI" "$HOTKEY_MARKER"
@@ -171,12 +171,12 @@ if [ "$ACTION" = "uninstall" ]; then
     rmdir -p "$ICONDIR" 2>/dev/null || true
     rmdir -p "$BINDIR" 2>/dev/null || true
     rmdir -p "$RESOLVED_PREFIX/lib" 2>/dev/null || true
-    echo "Nitrofin removido de $RESOLVED_PREFIX."
+    echo "Aster removido de $RESOLVED_PREFIX."
     exit 0
 fi
 
-if [ ! -d "$REPO_ROOT/nitrofin" ] || [ ! -d "$REPO_ROOT/diagnostico" ]; then
-    echo "Erro: estrutura do repositório Nitrofin incompleta em $REPO_ROOT" >&2
+if [ ! -d "$REPO_ROOT/aster" ] || [ ! -d "$REPO_ROOT/diagnostico" ]; then
+    echo "Erro: estrutura do repositório Aster incompleta em $REPO_ROOT" >&2
     exit 1
 fi
 
@@ -193,7 +193,8 @@ fi
 mkdir -p "$LIBDIR" "$BINDIR" "$APPDIR" "$ICONDIR" "$STATEDIR"
 
 # Atualiza código-fonte sem deixar lixo de versões anteriores
-rm -rf "$LIBDIR/nitrofin" "$LIBDIR/diagnostico"
+rm -rf "$LIBDIR/aster" "$LIBDIR/nitrofin" "$LIBDIR/diagnostico"
+cp -r "$REPO_ROOT/aster" "$LIBDIR/aster"
 cp -r "$REPO_ROOT/nitrofin" "$LIBDIR/nitrofin"
 cp -r "$REPO_ROOT/diagnostico" "$LIBDIR/diagnostico"
 cp "$REPO_ROOT/scripts/atalho-gnome.py" "$HOTKEY_TOOL"
@@ -204,7 +205,7 @@ cat > "$BIN_DIAG" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
-exec python3 -B "$LIBDIR/diagnostico/nitrofin.py" "\$@"
+exec python3 -B "$LIBDIR/diagnostico/aster.py" "\$@"
 EOF
 chmod 0755 "$BIN_DIAG"
 
@@ -212,10 +213,10 @@ cat > "$BIN_UI" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}"
-if python3 -B -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('nitrofin.ui') else 1)"; then
-    exec python3 -B -m nitrofin.ui "\$@"
+if python3 -B -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('aster.ui') else 1)"; then
+    exec python3 -B -m aster.ui "\$@"
 else
-    exec python3 -B "$LIBDIR/diagnostico/nitrofin.py" "\$@"
+    exec python3 -B "$LIBDIR/diagnostico/aster.py" "\$@"
 fi
 EOF
 chmod 0755 "$BIN_UI"
@@ -248,4 +249,4 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t "$RESOLVED_PREFIX/share/icons/hicolor" 2>/dev/null || true
 fi
 
-echo "Nitrofin ($ACTION) concluído em $RESOLVED_PREFIX (modo usuário, sem serviço)."
+echo "Aster ($ACTION) concluído em $RESOLVED_PREFIX (modo usuário, sem serviço)."

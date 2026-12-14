@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nitrofin"
+name = "aster"
 version = "0.1.0"
-description = "Monitor local somente leitura do Acer Nitro AN515-58 para Bluefin LTS (GNOME/GTK 4)"
+description = "Monitor e controle local seguro para Acer Nitro AN515-58 em Linux"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -17,10 +17,14 @@ classifiers = [
 ]
 
 [project.scripts]
+aster-diag = "diagnostico.aster:main"
+# Compatibilidade de linha de comando durante o rebrand.
 nitrofin-diag = "diagnostico.nitrofin:main"
 
 [project.gui-scripts]
+aster = "aster.ui.__main__:main"
+# A UI interna mantém os imports antigos até a entrega de Elisa.
 nitrofin = "nitrofin.ui.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["nitrofin*", "diagnostico*"]
+include = ["aster*", "nitrofin*", "diagnostico*"]

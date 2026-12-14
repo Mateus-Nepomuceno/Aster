@@ -1,8 +1,10 @@
-# Nitrofin
+# Aster
 
-Monitor local **somente leitura** para o **Acer Nitro AN515-58** no **Bluefin LTS 10** (GNOME / GTK 4 + libadwaita).
+Monitor local para o **Acer Nitro AN515-58** no **Bluefin LTS 10** (GNOME / GTK 4 + libadwaita).
 
-> **Escopo da versão `v0.1.0` (Ciclo 1)**: o Nitrofin atua exclusivamente como **monitor sem privilégios** e empacotamento reversível em espaço de usuário. Ele **não** altera perfis térmicos ou de energia, **não** controla ventoinhas, **não** instala serviços privilegiados, **não** grava em `/usr` ou `/usr/local` e mantém o **Secure Boot**, o driver nativo `acer_wmi` e o controle automático do firmware intactos.
+O pacote, os executáveis e o serviço estão sendo renomeados de Nitrofin para Aster. Os relatórios de Ciclo 1/2 preservam o nome Nitrofin como registro histórico; veja [a nota de migração](docs/migracao-nitrofin-aster.md). A interface GTK ainda contém nomes internos antigos e será atualizada em uma entrega separada.
+
+> **Escopo histórico da versão `v0.1.0` (Ciclo 1)**: o monitor original atuava sem privilégios e em modo somente leitura. O serviço Aster atual é uma instalação privilegiada separada, opcional e não habilitada automaticamente no boot. As restrições continuam: Secure Boot e o driver nativo `acer_wmi` são preservados; a migração e a reversão só prosseguem após confirmação de retorno ao automático.
 
 ## Executar agora (sem instalar)
 
@@ -10,20 +12,20 @@ Como usuário comum, na raiz deste repositório:
 
 ```bash
 # Painel gráfico GNOME com leitura real dos sensores e TuneD
-python3 -B -m nitrofin.ui
+python3 -B -m aster.ui
 
 # Painel gráfico com dados simulados (cenários: normal, gpu_suspensa, sensores_ausentes, conflito_energia, leitura_invalida)
-python3 -B -m nitrofin.ui --simulado gpu_suspensa
+python3 -B -m aster.ui --simulado gpu_suspensa
 
 # Diagnóstico rápido em terminal (somente leitura)
-python3 -B diagnostico/nitrofin.py
+python3 -B diagnostico/aster.py
 ```
 
 ### Serviço de controle de ventoinhas (versão de desenvolvimento)
 
-Na execução normal da interface, se o serviço `nitrofind` não estiver ativo, o painel solicita ao systemd sua inicialização e o Polkit pode pedir autenticação. A UI só habilita os controles depois de confirmar o socket e o status do serviço. Se a autorização for negada, o serviço não estiver instalado ou não responder, o painel permanece somente leitura e permite tentar novamente. Os modos simulados não iniciam o serviço real.
+O serviço chama-se `asterd.service`, executa `/var/opt/aster/bin/asterd` e usa `/run/aster/asterd.sock`. Quando instalado, pode ser iniciado sob demanda com `systemctl start asterd.service`; isso não o habilita no boot. A UI só deve habilitar controles depois de confirmar o socket e o estado retornado. A integração GTK ainda contém chamadas antigas a `nitrofind.service` e será ajustada separadamente; até lá, não presuma que a solicitação de início da UI alcança `asterd`.
 
-Essa inicialização não habilita o serviço no boot. Ao iniciar, o daemon solicita o modo automático do firmware como estado seguro inicial. Fechar a janela não para o serviço; ele permanece ativo até ser parado pelo usuário ou pelo sistema. Portanto, se um modo manual estiver aplicado, ele permanece sob controle do daemon mesmo com a janela fechada. O botão **Restaurar automático** devolve o controle ao firmware; parar o serviço com `sudo systemctl stop nitrofind.service` também executa a restauração configurada pela unit.
+Ao iniciar, o daemon solicita o modo automático do firmware como estado seguro inicial. Fechar a janela não para o serviço; ele permanece ativo até ser parado pelo usuário ou pelo sistema. Se um modo manual estiver aplicado, ele permanece sob controle do daemon mesmo com a janela fechada. O botão **Restaurar automático** devolve o controle ao firmware; parar o serviço com `systemctl stop asterd.service` também executa a restauração da unit.
 
 ## Rodar a suíte de testes
 
@@ -70,4 +72,4 @@ O instalador opera sem `root`, recusa prefixos sob `/usr`, `/usr/local`, `/etc` 
 
 ## Créditos e licença
 
-O mapeamento de canais `sysfs`/`hwmon` e `platform-profile` segue a descoberta do [Nitro Control de thomasmartinoa](https://github.com/thomasmartinoa/nitro-control/blob/373b745895cf58c16dd424c133eaa3bf9d99843d/nitrocontrol/hw.py), preservando os créditos e a [licença MIT](LICENSE). Nitrofin é um projeto independente da Acer.
+O mapeamento de canais `sysfs`/`hwmon` e `platform-profile` segue a descoberta do [Nitro Control de thomasmartinoa](https://github.com/thomasmartinoa/nitro-control/blob/373b745895cf58c16dd424c133eaa3bf9d99843d/nitrocontrol/hw.py), preservando os créditos e a [licença MIT](LICENSE). Aster é um projeto independente da Acer.

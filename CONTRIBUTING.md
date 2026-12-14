@@ -1,4 +1,4 @@
-# Diretrizes de Contribuição — Nitrofin
+# Diretrizes de Contribuição — Aster
 
 ## Fluxo Git (Gitflow)
 - `main`: versões estáveis e validadas para entrega.
@@ -25,7 +25,7 @@
 5. **Clareza de evidências**: separar sempre o que é leitura real, o que é simulação e o que é hipótese.
 
 ## Divisão de arquivos por papel (Ciclo 1)
-- **Nina (Coordenação, contrato e empacotamento)**: `docs/`, `nitrofin/__init__.py`, `nitrofin/contrato.py`, `nitrofin/ficticio.py`, `packaging/`, `scripts/`, `pyproject.toml`, `README.md`, `CONTRIBUTING.md`.
-- **Davi (Camada Linux e TuneD)**: `nitrofin/adaptador/` e `tests/test_adaptador_*.py`.
-- **Elisa (Painel GNOME GTK 4 + libadwaita em pt-BR)**: `nitrofin/ui/` e `tests/test_ui_*.py`.
+- **Nina (Coordenação, contrato e empacotamento)**: `docs/`, `aster/__init__.py`, `aster/contrato.py`, `aster/ficticio.py`, `packaging/`, `scripts/`, `pyproject.toml`, `README.md`, `CONTRIBUTING.md`.
+- **Davi (Camada Linux e TuneD)**: `aster/adaptador/` e `tests/test_adaptador_*.py`.
+- **Elisa (Painel GNOME GTK 4 + libadwaita em pt-BR)**: `aster/ui/` e `tests/test_ui_*.py`.
 - **Hugo (Testes independentes de falhas, permissões e reversão)**: `tests/seguranca/` e `docs/validacao-ciclo-1.md`.
