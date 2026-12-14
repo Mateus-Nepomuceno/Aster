@@ -367,10 +367,14 @@ togglebutton:focus-visible {
   font-weight: 600;
 }
 .aster-reading row {
-  padding: 0.5em 0;
+  min-height: 56px;
+  padding: 0.25em 0;
 }
 .aster-reading .aster-history-summary {
   margin: 0.65em 0;
+}
+.aster-fan-channels {
+  min-height: 120px;
 }
 .aster-fan-card .aster-metric-value {
   font-size: 1.52em;

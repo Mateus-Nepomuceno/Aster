@@ -365,7 +365,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self.detalhes_leitura = Adw.PreferencesGroup()
         self.detalhes_leitura.add_css_class("aster-detail-column")
         self.detalhes_leitura.add_css_class("aster-reading")
-        self.detalhes_leitura.add(faixa_badges)
+        self.faixa_badges = faixa_badges
+        self.faixa_badges_controle = None
 
         # Callout de erro de coleta (visível apenas em falha)
         self.caixa_erro, self.rotulo_erro = self._criar_callout(
@@ -473,11 +474,17 @@ class JanelaAster(Adw.ApplicationWindow):
         self.resumo_historico.set_xalign(0.0)
         self.resumo_historico.set_wrap(True)
         self.resumo_historico.add_css_class("aster-history-summary")
-        self.detalhes_leitura.add(self.resumo_historico)
         conteudo.append(self.grupo_historico)
 
         # Grupo: Ventoinhas
         self.grupo_ventoinhas = Adw.PreferencesGroup(title="Ventoinhas")
+        self.caixa_canais_ventoinhas = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=4,
+            valign=Gtk.Align.CENTER,
+            vexpand=True,
+        )
+        self.caixa_canais_ventoinhas.add_css_class("aster-fan-channels")
         for chave in ("cpu", "gpu"):
             canal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             linha = _criar_linha_informativa(f"Ventoinha {chave.upper()}")
@@ -488,9 +495,11 @@ class JanelaAster(Adw.ApplicationWindow):
             linha.add_prefix(rotor)
             rpm = Gtk.Label(label="—")
             linha.add_suffix(rpm)
+            linha.set_margin_top(0)
+            linha.set_margin_bottom(0)
             canal.append(linha)
             self.canais[chave] = canal, linha, rpm
-            self.grupo_ventoinhas.add(canal)
+            self.caixa_canais_ventoinhas.append(canal)
         conteudo.append(self.grupo_ventoinhas)
 
         self.grupo_controle = Adw.PreferencesGroup()
@@ -524,11 +533,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self.linha_perfil_sistema.add_suffix(self.valor_perfil_sistema)
         self.grupo_perfis.add(self.linha_perfil_sistema)
         self.linha_status_ventoinhas = _criar_linha_informativa("Serviço de ventoinhas")
-        self.detalhes_leitura.add(self.linha_status_ventoinhas)
         self.fonte_acer = _criar_linha_informativa("Perfil térmico Acer")
         self.fonte_sistema = _criar_linha_informativa("Energia do sistema")
-        self.detalhes_leitura.add(self.fonte_acer)
-        self.detalhes_leitura.add(self.fonte_sistema)
         self.linha_modo = _criar_linha_informativa("Ventoinhas")
         self.valor_modo = Gtk.Label(label="Sem confirmação", wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
         self.linha_modo.add_suffix(self.valor_modo)
@@ -575,11 +581,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.grupo_equipamento = Adw.PreferencesGroup(title="Hardware")
         self.grupo_equipamento.add_css_class("aster-detail-column")
         self.linha_modelo = _criar_linha_informativa("Modelo e sistema")
-        self.valor_modelo = Gtk.Label()
-        self.linha_modelo.add_suffix(self.valor_modelo)
         self.grupo_equipamento.add(self.linha_modelo)
-        self.versoes = _criar_linha_informativa("BIOS e kernel")
-        self.detalhes_leitura.add(self.versoes)
         self.linha_dgpu = _criar_linha_informativa("GPU dedicada")
         self.valor_dgpu = Gtk.Label()
         self.valor_dgpu.add_css_class("aster-detail-value")
@@ -603,7 +605,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
         for valor in (
             self.valor_bateria_carga, self.valor_bateria_ac, self.valor_bateria_saude,
-            self.valor_bateria_potencia, self.valor_limite_carga, self.valor_modelo,
+            self.valor_bateria_potencia, self.valor_limite_carga,
             self.valor_dgpu, self.valor_driver, self.valor_secure_boot, self.valor_rgb,
         ):
             valor.add_css_class("aster-detail-value")
@@ -654,6 +656,7 @@ class JanelaAster(Adw.ApplicationWindow):
         cartao_ventoinhas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         cartao_ventoinhas.add_css_class("aster-fan-card")
         cartao_ventoinhas.append(self.grupo_ventoinhas)
+        cartao_ventoinhas.append(self.caixa_canais_ventoinhas)
         cartao_ventoinhas.append(self.grupo_controle)
         self.cartao_ventoinhas = cartao_ventoinhas
         linhas = (
@@ -689,6 +692,20 @@ class JanelaAster(Adw.ApplicationWindow):
         self.add_breakpoint(breakpoint_pequeno)
         conteudo.append(colunas)
         conteudo.append(detalhes)
+
+        # Ordem compacta do painel original: serviço, perfis, última resposta,
+        # badges, resumo das leituras e, depois, avisos condicionais.
+        for widget in (
+            self.linha_status_ventoinhas,
+            self.fonte_acer,
+            self.fonte_sistema,
+            self.linha_evento_controle,
+            self.faixa_badges,
+            self.faixa_badges_controle,
+            self.resumo_historico,
+        ):
+            if widget is not None:
+                self.detalhes_leitura.add(widget)
         conteudo.append(leitura_detalhes)
 
         clamp.set_child(conteudo)
@@ -753,7 +770,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.badge_status_controle = _criar_badge("Verificando serviço…", ("aster-pill-muted",))
         topo.append(self.badge_origem_controle)
         topo.append(self.badge_status_controle)
-        self.detalhes_leitura.add(topo)
+        self.faixa_badges_controle = topo
 
         self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
         self.botao_restaurar_auto.set_tooltip_text(
@@ -887,7 +904,6 @@ class JanelaAster(Adw.ApplicationWindow):
             "Última resposta do controlador",
             "Aguardando resposta do serviço asterd…",
         )
-        self.detalhes_leitura.add(self.linha_evento_controle)
         self.resumo_acao = Gtk.Label(wrap=True, xalign=0)
         self.resumo_acao.add_css_class("caption")
         painel.append(self.resumo_acao)
@@ -1761,8 +1777,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
         # Equipamento e avisos
         eq = estado.equipamento
-        self.valor_modelo.set_label(eq.modelo_texto)
-        self.versoes.set_subtitle(eq.bios_kernel_texto)
+        self.linha_modelo.set_subtitle(f"{eq.modelo_texto} • {eq.bios_kernel_texto}")
         self.valor_dgpu.set_label(eq.dgpu_texto.removesuffix(" (economia de energia)"))
         self.valor_dgpu.set_tooltip_text(eq.dgpu_texto)
         self.valor_driver.set_label(
