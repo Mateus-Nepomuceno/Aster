@@ -327,31 +327,50 @@ togglebutton:focus-visible {
   min-height: 62px;
 }
 .aster-details-expander {
-  border-radius: 1.1em;
-}
-.aster-details-panel {
-  padding: 1.2em 1.4em;
+  border-radius: 1.2em;
+  padding: 1.55em 1.75em;
   border: 1px solid alpha(currentColor, 0.14);
-  border-radius: 1.1em;
   background-color: @card_bg_color;
 }
-.aster-detail-column {
-  background: transparent;
+.aster-window:not(.aster-chart-light) .aster-details-expander {
+  background-color: #252430;
+  border-color: #403c50;
+}
+.aster-details-expander > box > title label {
+  font-size: 1.12em;
+  font-weight: 700;
+}
+.aster-details-expander arrow {
+  color: #a78aff;
+  margin-right: 6px;
 }
 .aster-detail-column list.boxed-list {
   background: transparent;
   box-shadow: none;
 }
+.aster-detail-column label.h4 {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.25em;
+}
 .aster-detail-column row {
   min-height: 48px;
   padding: 0;
-  border-bottom: 1px solid alpha(currentColor, 0.12);
 }
-.aster-detail-column row:last-child {
-  border-bottom: none;
+.aster-detail-column row > box {
+  padding: 0;
+  margin: 0;
+}
+.aster-detail-column row label.title {
+  opacity: 0.82;
 }
 .aster-detail-value {
-  font-weight: 500;
+  font-weight: 600;
+}
+.aster-reading row {
+  padding: 0.5em 0;
+}
+.aster-reading .aster-history-summary {
+  margin: 0.65em 0;
 }
 .aster-fan-card .aster-metric-value {
   font-size: 1.52em;
