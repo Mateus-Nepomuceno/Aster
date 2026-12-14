@@ -20,6 +20,7 @@ set -euo pipefail
 ACTION="install"
 DRY_RUN=0
 NO_SYSTEMD=0
+NO_SYSTEMD_EXPLICIT=0
 SYSTEMD_TEST_MODE=0
 SYSTEMCTL_BIN="systemctl"
 PREFIX="/opt/nitrofin"
@@ -61,6 +62,7 @@ while [ $# -gt 0 ]; do
             ;;
         --no-systemd)
             NO_SYSTEMD=1
+            NO_SYSTEMD_EXPLICIT=1
             ;;
         --systemctl-bin)
             [ $# -ge 2 ] || { echo "Erro: --systemctl-bin exige um caminho." >&2; exit 2; }
@@ -118,33 +120,45 @@ if [ "$RESOLVED_SYSTEMD" != "/etc/systemd/system" ]; then
     NO_SYSTEMD=1
 fi
 
-PRODUCTION_PREFIX=$(python3 -B -c 'import os; print(os.path.realpath("/opt/nitrofin"))')
-case "$RESOLVED_PREFIX" in
-    "$PRODUCTION_PREFIX"|"$PRODUCTION_PREFIX"/*)
-        PREFIX_IS_PRODUCTION=1
-        ;;
-    *)
-        PREFIX_IS_PRODUCTION=0
-        ;;
-esac
-case "$RESOLVED_SYSTEMD" in
-    /etc/systemd/system|/etc/systemd/system/*)
-        SYSTEMD_DIR_IS_PRODUCTION=1
-        ;;
-    *)
-        SYSTEMD_DIR_IS_PRODUCTION=0
-        ;;
-esac
+TEMP_ROOT=$(python3 -B -c 'import os,tempfile; print(os.path.realpath(tempfile.gettempdir()))')
+is_disposable_path() {
+    case "$1" in
+        "$TEMP_ROOT"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
-    if [ "$PREFIX_IS_PRODUCTION" -eq 1 ] || [ "$SYSTEMD_DIR_IS_PRODUCTION" -eq 1 ]; then
-        echo "Erro: --systemctl-bin só pode ser usado com prefixo e systemd-dir descartáveis." >&2
+    if [ "$NO_SYSTEMD_EXPLICIT" -eq 1 ]; then
+        echo "Erro: --systemctl-bin e --no-systemd não podem ser combinados." >&2
         exit 1
     fi
+    if ! is_disposable_path "$RESOLVED_PREFIX" || ! is_disposable_path "$RESOLVED_SYSTEMD"; then
+        echo "Erro: --systemctl-bin só pode ser usado com prefixo e systemd-dir dentro de $TEMP_ROOT." >&2
+        exit 1
+    fi
+    RESOLVED_SYSTEMCTL=$(python3 -B -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$SYSTEMCTL_BIN")
+    if ! is_disposable_path "$RESOLVED_SYSTEMCTL"; then
+        echo "Erro: --systemctl-bin deve apontar para um mock dentro de $TEMP_ROOT." >&2
+        exit 1
+    fi
+    case "$RESOLVED_SYSTEMCTL" in
+        /usr|/usr/*|/bin|/bin/*|/sbin|/sbin/*|/etc|/etc/*|/lib|/lib/*|/lib64|/lib64/*|/opt|/opt/*)
+            echo "Erro: --systemctl-bin deve apontar para um mock fora dos diretórios do sistema." >&2
+            exit 1
+            ;;
+    esac
+    if [ ! -f "$RESOLVED_SYSTEMCTL" ] || [ ! -x "$RESOLVED_SYSTEMCTL" ]; then
+        echo "Erro: --systemctl-bin deve apontar para um executável regular de teste." >&2
+        exit 1
+    fi
+    SYSTEMCTL_BIN="$RESOLVED_SYSTEMCTL"
     NO_SYSTEMD=0
-elif [ "$NO_SYSTEMD" -eq 1 ] && { [ "$PREFIX_IS_PRODUCTION" -eq 1 ] || [ "$SYSTEMD_DIR_IS_PRODUCTION" -eq 1 ]; }; then
-    echo "Erro: --no-systemd exige --prefix e --systemd-dir descartáveis; caminhos de produção não podem ser removidos sem confirmação do serviço." >&2
-    exit 1
+elif [ "$NO_SYSTEMD" -eq 1 ]; then
+    if ! is_disposable_path "$RESOLVED_PREFIX" || ! is_disposable_path "$RESOLVED_SYSTEMD"; then
+        echo "Erro: --no-systemd exige --prefix e --systemd-dir dentro de $TEMP_ROOT; caminhos fora da área temporária não podem ser removidos sem confirmação do serviço." >&2
+        exit 1
+    fi
 fi
 
 if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$SYSTEMD_TEST_MODE" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
@@ -166,6 +180,22 @@ if [ "$ACTION" = "uninstall" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "[dry-run] Executaria --restore-auto e removeria: $BIN_DAEMON $LIBDIR $STATEDIR $UNIT_FILE"
         exit 0
+    fi
+    if [ -e "$MANIFEST" ] || [ -e "$BIN_DAEMON" ] || [ -e "$UNIT_FILE" ] || [ -e "$LIBDIR" ] || [ -d "$STATEDIR" ]; then
+        if [ ! -f "$MANIFEST" ]; then
+            echo "Erro: manifesto ausente; não é possível confirmar todos os caminhos da instalação. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
+        for artefato in "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR"; do
+            if ! grep -Fxq -- "$artefato" "$MANIFEST"; then
+                echo "Erro: manifesto não corresponde ao caminho solicitado ($artefato). Arquivos preservados." >&2
+                exit 1
+            fi
+        done
+        if [ ! -x "$BIN_DAEMON" ]; then
+            echo "Erro: executável nitrofind ausente; não é possível confirmar --restore-auto. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
     fi
     if [ "$NO_SYSTEMD" -eq 0 ] && { [ -e "$UNIT_FILE" ] || [ -e "$BIN_DAEMON" ]; }; then
         if ! command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
