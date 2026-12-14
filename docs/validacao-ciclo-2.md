@@ -4,15 +4,16 @@
 - **Branch de validação final**: `docs/validacao-ciclo-2-final`
 - **Responsável pela validação independente**: Hugo (Qualidade e segurança térmica)
 - **Ambiente alvo**: Acer Nitro AN515-58 • Bluefin LTS 10
-- **Regime de execução no computador real**: estritamente somente leitura. Nenhum serviço foi instalado, nenhum arquivo foi criado em `/opt`, `/etc/systemd/system`, `/usr`, `/usr/local` ou `/sys`, e todos os testes usam diretórios temporários descartados ao final.
+- **Regime da revalidação da Fase 2A**: estritamente somente leitura; nessa etapa nenhum serviço foi instalado e nenhum arquivo foi criado em `/opt`, `/etc/systemd/system`, `/usr`, `/usr/local` ou `/sys`. Todos os testes da Fase 2A usam diretórios temporários descartados ao final.
+- **Atualização posterior (relato recebido em 13/12/2026)**: Mateus autorizou um único ensaio real curto de Máximo no AN515-58. A coordenação reporta serviço instalado em `/var/opt/nitrofin` e última leitura de estado inativo/desabilitado. Esta atualização não executou nem reconsultou o host; os dados do ensaio não vieram acompanhados de logs brutos.
 
 ---
 
 ## Parecer Final — Fase 2A (100% Simulação)
 
-> **PARECER FASE 2A: APROVADO em simulação — pronto para apresentar ao Mateus o protocolo controlado do 1º teste físico (Fase 2B).**
+> **PARECER FASE 2A: APROVADO em simulação.** Esse parecer permanece restrito ao código e cenários simulados.
 >
-> **FASE 2B (Instalação real do serviço `nitrofind` e qualquer escrita física em `/sys`): PERMANECE BLOQUEADA** até autorização explícita de Mateus definindo ação exata, risco, interrupção imediata e reversão completa (Seção 4.2).
+> **FASE 2B: PARCIALMENTE VALIDADA** por um único ensaio real reportado: modo Máximo por 5 s, aumento observado de RPM e retorno confirmado dos dois canais a `auto`. Isso não valida manual, curvas, operação prolongada nem outra plataforma.
 >
 > **MONITORAMENTO SOMENTE LEITURA (`0.1.0`):** continua **preservado e liberado de forma independente**, sem depender do serviço privilegiado.
 
@@ -25,9 +26,9 @@
 
 ---
 
-## 1. Separação rigorosa das evidências (revalidação final — `develop@04b3aa3`)
+## 1. Separação rigorosa das evidências
 
-### 1.1 Observação real (somente leitura no AN515-58 / Bluefin LTS 10)
+### 1.1 Observação real da revalidação da Fase 2A (somente leitura no AN515-58 / Bluefin LTS 10)
 Verificações executadas diretamente no notebook real como usuário comum, sem qualquer escrita:
 - **Estado intocado confirmado após toda a Fase 2A**:
   - `/sys/class/hwmon/hwmon5 -> /sys/devices/platform/acer-wmi/hwmon/hwmon5`: `pwm1_enable = 2` e `pwm2_enable = 2` (controle automático do firmware mantido), `pwm1`/`pwm2` (`0644 root:root`), `fan1_input`/`fan2_input` (`0444 root:root`).
@@ -35,21 +36,33 @@ Verificações executadas diretamente no notebook real como usuário comum, sem 
   - `/opt -> /var/opt` (`drwxr-xr-x root:root`), `/usr` e `/usr/local` montados somente leitura (`ro`), `SecureBoot enabled`, driver nativo `acer_wmi` ativo.
 - **Instanciação GTK 4 / libadwaita (`TesteJanelaControleGtkAdwaita` e `TesteJanelaGtkAdwaita`)**: executadas na sessão Wayland sem privilégios e sem comandos físicos.
 
-### 1.2 Resultado simulado (suítes isoladas e ambiente descartável)
+### 1.2 Ensaio físico posterior — observação real reportada pela coordenação
+
+Após a revalidação da Fase 2A, Mateus autorizou um único ensaio real de Máximo por 5 s no Acer Nitro AN515-58. Os números abaixo foram comunicados pela coordenação em 13/12/2026; logs brutos não foram anexados a esta atualização nem rechecados por Davi.
+
+- **Antes do pedido de Máximo:** aproximadamente `3260 rpm` e `3703 rpm`.
+- **Durante Máximo (5 s):** aproximadamente `7894 rpm` e `8000 rpm`.
+- **Depois da restauração:** `pwm1_enable=2` e `pwm2_enable=2` foram reportados confirmados; ventoinhas aproximadamente `3191 rpm` e `3703 rpm`.
+- **Alcance da evidência:** demonstra resposta e retorno a `auto` nesse único ensaio curto informado. Não comprova modo manual, curvas, uso prolongado, retomada de suspensão, falha de serviço, atualização do sistema ou resposta em outro equipamento.
+- **Serviço:** instalado em `/var/opt/nitrofin`; a última leitura disponível o reporta `inactive/disabled`. Não foi feita nova consulta neste trabalho documental.
+
+### 1.3 Resultado simulado (suítes isoladas e ambiente descartável)
 Execução completa em `develop@04b3aa3` com **0 falhas, 0 skips e zero `ResourceWarning`**:
 - `python3 -B -W default -m unittest discover -s tests/seguranca -v`: **53/53 OK** (incluindo os 8 testes de política AST segregada, os 8 cenários integrados do Ciclo 2 e as 4 regressões `C2-BLOQ-01..04`).
 - `python3 -B -m unittest discover -s tests -q`: **134/134 OK**.
 - `python3 -B -m unittest discover -s diagnostico -v`: **3/3 OK**.
 - **Limpeza de temporários**: zero arquivos ou diretórios residuais em `/tmp`.
 
-### 1.3 Hipótese / não validado fisicamente (pendente da Fase 2B autorizada por Mateus)
-- **Resposta física real do BIOS `V2.21` + `acer_wmi`** ao escrever em `pwm1_enable`/`pwm2_enable` (`2 -> 1 -> 2` e `2 -> 0 -> 2`), tempo de resposta, linearidade real de `pwm1`/`pwm2` em RPM medido antes/durante/depois e confirmação de retorno integral ao controle automático do firmware sem reiniciar.
-- **Suspensão/retomada real** e comportamento do serviço em `/opt/nitrofin` após **atualização real da imagem Bluefin LTS 10**.
-- **Leitura real com a GPU dedicada RTX 3050 ativa**.
+### 1.4 Hipóteses / ainda não validados fisicamente
+- **Modo manual (`pwmN_enable=1`) e curvas térmicas:** não foram ensaiados fisicamente.
+- **Máximo por mais de 5 s, ciclos repetidos, carga prolongada e operação sob falhas:** não foram validados; o ensaio reportado não pode ser generalizado.
+- **Suspensão/retomada real**, recuperação após falha do serviço e comportamento após atualização de imagem Bluefin: não foram validados neste ensaio.
+- **Leitura real com a GPU dedicada RTX 3050 ativa:** permanece sem validação neste relatório.
+- **Outros modelos Acer, variantes Bluefin e instalação direta de CentOS Stream:** sem validação.
 
 ---
 
-## 2. Matriz final de segurança — Fase 2A (`develop@04b3aa3`)
+## 2. Matriz de segurança — Fase 2A e ensaio físico posterior
 
 | Versão / Componente | Cenário | Esperado | Observado | Evidência | Risco | Status |
 |---|---|---|---|---|---|---|
@@ -60,7 +73,8 @@ Execução completa em `develop@04b3aa3` com **0 falhas, 0 skips e zero `Resourc
 | `2.0-dev` • `nitrofin/controle/curva.py` + `daemon.py` | Watchdog 3 falhas, `SIGTERM` + `--restore-auto` (exit `1` se não confirmado), suspensão, piso/emergência (`-10 °C`), `restore_auto` propagando erro (`C2-BLOQ-01`), rollback em falha parcial (`C2-BLOQ-02`), socket `0660` + `SO_PEERCRED` + `4096 B` | Recuperação automática determinística e erro explícito se restauração falhar | `53/53` em `tests/seguranca/` + `test_controle_ventoinhas` + `test_daemon_socket` aprovados | Resultado simulado | Baixo em simulação / validar em 2B | **Aprovado (Fase 2A)** |
 | `2.0-dev` • `nitrofin/controle/cliente.py` + `nitrofin/ui/` | Operação sem serviço, `AcessoNegadoControle` (`C2-OBS-01`), piso/emergência, erro explícito de restauração | Degradação limpa, zero escrita direta em `/sys` | `test_ui_controle.py` + `tests/seguranca/` aprovados | Observação real + Resultado simulado | Baixo | **Aprovado (Fase 2A)** |
 | `2.0-dev` • `scripts/instalar-servico.sh` + `nitrofind.service.in` | `--prefix`/`--systemd-dir` descartáveis, bloqueio `/usr`+`/usr/local`, `Group=wheel` (`C2-BLOQ-04`), `ExecStopPost --restore-auto`, hardening e `--uninstall` 0 resíduos | Instalação/remoção reversível sem tocar `/usr` ou `/usr/local` | `test_empacotamento_servico.py` + `tests/seguranca/` aprovados (0 resíduos) | Resultado simulado | Baixo em simulação / validar em 2B | **Aprovado (Fase 2A)** |
-| `2.0` • Hardware real AN515-58 (Fase 2B) | 1º teste físico controlado em `pwm*` | Autorização de Mateus + medição antes/depois + retorno confirmado a `2` | **Não executado** | Não validado fisicamente | **Crítico (segurança térmica)** | **BLOQUEADO até aprovação de Mateus** |
+| `2.0` • Hardware real AN515-58 (ensaio posterior de Fase 2B) | Máximo por 5 s, leitura de RPM antes/durante/depois e retorno dos dois enables a `2` | Resposta observável e retorno confirmado a `auto` | `3260/3703` → `7894/8000` → `3191/3703 rpm`; `pwm1_enable=2`, `pwm2_enable=2` reportados | Relato de observação real da coordenação; logs brutos não anexados | Crítico (térmico) | **Parcial, somente este ensaio** |
+| `2.0` • Hardware real AN515-58 | Modo manual, curvas, uso prolongado, falha/retomada e repetibilidade | Validação específica e autorização prévia para cada teste | Não ensaiado neste trabalho | Sem evidência física | Crítico (térmico) | **Não validado; não inferir do ensaio Máximo** |
 
 ---
 
@@ -68,22 +82,19 @@ Execução completa em `develop@04b3aa3` com **0 falhas, 0 skips e zero `Resourc
 
 1. **1ª rodada (`develop@fe37663`, branch `feature/validacao-seguranca-ciclo-2`)**: política AST segregada para `hw_pwm.py`, proibição global de `0666`/`S_IWOTH`, suíte `test_seguranca_ciclo_2.py` e 6 achados (`C2-ACH-01..06`) — todos corrigidos em `a22252d`.
 2. **2ª rodada (`develop@249ec34`, branch `docs/validacao-ciclo-2-rodada-2`)**: auditoria completa do motor PWM, daemon, UI e serviço; identificados 4 bloqueios objetivos (`C2-BLOQ-01..04`) com testes de regressão automatizados e 2 observações (`C2-OBS-01..02`) — todos os 4 bloqueios e `C2-OBS-01` corrigidos em `ea49b81` e `cd454f5` (integrados em `develop@04b3aa3`).
-3. **Revalidação final (`develop@04b3aa3`, branch `docs/validacao-ciclo-2-final`)**: `134/134` em `tests/` (`53/53` em `tests/seguranca/`), `3/3` em `diagnostico/`, `0` falhas, `0` skips, computador real intocado — **APROVADO em simulação para propor a Fase 2B ao Mateus**.
+3. **Revalidação final da Fase 2A (`develop@04b3aa3`, branch `docs/validacao-ciclo-2-final`)**: `134/134` em `tests/` (`53/53` em `tests/seguranca/`), `3/3` em `diagnostico/`, `0` falhas, `0` skips, computador real intocado — **APROVADO em simulação**.
+4. **Ensaio físico posterior da Fase 2B**: um Máximo por 5 s no AN515-58 foi reportado como autorizado e executado, com elevação de RPM e retorno confirmado a `auto`. Registro limitado aos valores comunicados pela coordenação; restantes modos e cenários continuam não validados.
 
 ---
 
-## 4. Condições obrigatórias para a Fase 2B (1º Teste Físico Controlado) e Release
+## 4. Limites para testes físicos adicionais e releases futuras
 
-### 4.1 Antes de executar qualquer comando de instalação ou escrita física (Fase 2B)
-A Fase 2B só pode iniciar mediante **autorização explícita de Mateus** alinhando os 4 pontos obrigatórios:
-1. **Ação exata**: instalação reversível de `nitrofind` em `/opt/nitrofin` (`/etc/systemd/system/nitrofind.service`), seguida de um único teste curto sob baixa carga (ex.: leitura inicial `pwm1_enable/pwm2_enable = 2`, aplicação segura moderada por poucos segundos e retorno imediato a `2 = auto`, **sem nunca provocar sobreaquecimento**).
+### 4.1 Antes de novos comandos de instalação ou escrita física
+O ensaio único de Máximo não autoriza outros comandos nem repetição. Qualquer novo teste físico requer **autorização explícita de Mateus** alinhando os 4 pontos obrigatórios:
+1. **Ação exata**: modos/canais a ensaiar, duração, critério de RPM e retorno a `auto`; não repetir Máximo ou ampliar duração implicitamente.
 2. **Risco**: operação privilegiada sobre controle térmico das ventoinhas via `acer_wmi`, mitigada por piso térmico obrigatório, emergência crítica, watchdog de 3 falhas e `ExecStopPost=--restore-auto`.
-3. **Interrupção imediata**: `sudo /opt/nitrofin/bin/nitrofind --restore-auto` e/ou `sudo systemctl stop nitrofind.service`.
-4. **Reversão completa**: `sudo ./scripts/instalar-servico.sh --uninstall` (restaura automático, desabilita/remove a unit `systemd` e remove `/opt/nitrofin` sem tocar em `/usr` ou `/usr/local`).
+3. **Interrupção imediata**: `sudo /var/opt/nitrofin/bin/nitrofind --restore-auto` e/ou `sudo systemctl stop nitrofind.service`.
+4. **Reversão completa**: procedimento específico para a instalação existente sob `/var/opt/nitrofin`, incluindo restauração de automático e reversão da unit/artefatos instalados, sem tocar em `/usr` ou `/usr/local`.
 
-### 4.2 Critério para declarar o controle manual validado em release futura
-Só será declarado validado após:
-- Medição real antes, durante e depois no AN515-58 comprovando mudança efetiva de RPM e retorno confirmado de `pwm1_enable`/`pwm2_enable` para `2` (`auto`);
-- Confirmação de retorno automático após parada do serviço e após suspensão/retomada real;
-- Preservação comprovada de `SecureBoot enabled`, driver nativo `acer_wmi`, `/usr` e `/usr/local` somente leitura e remoção limpa comprovada.
-- Caso qualquer etapa de recuperação falhe, o controle manual permanece **bloqueado**, preservando-se a liberação independente do monitoramento somente leitura (`0.1.0`).
+### 4.2 Critérios de validação adicional
+O ensaio de Máximo não demonstra suporte físico aos modos manuais ou curvas. Para declarar esses recursos validados em release futura, cada modo precisa de ensaio e aprovação próprios, com medições antes/durante/depois, restauração confirmada a `auto`, teste de interrupção/retomada conforme escopo autorizado, preservação de `SecureBoot enabled` e `acer_wmi`, e remoção limpa do serviço. Qualquer falha de restauração mantém o recurso correspondente **bloqueado**, sem afetar a liberação independente do monitoramento somente leitura (`0.1.0`).
