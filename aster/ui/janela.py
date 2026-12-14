@@ -752,7 +752,7 @@ class JanelaAster(Adw.ApplicationWindow):
         topo.append(self.badge_status_controle)
         self.faixa_badges_controle = topo
 
-        self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
+        self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático", visible=False)
         self.botao_restaurar_auto.set_tooltip_text(
             "Devolve imediatamente o controle das ventoinhas ao firmware automático"
         )
@@ -893,7 +893,10 @@ class JanelaAster(Adw.ApplicationWindow):
             max_children_per_line=2, column_spacing=8, row_spacing=6,
         )
         rodape.add_css_class("aster-control-actions")
-        rodape.append(Gtk.FlowBoxChild(child=self.botao_restaurar_auto, focusable=False))
+        self.item_restaurar = Gtk.FlowBoxChild(
+            child=self.botao_restaurar_auto, focusable=False, visible=False,
+        )
+        rodape.append(self.item_restaurar)
         rodape.append(self.painel_manual)
         self.grupo_controle.add(rodape)
 
@@ -1483,6 +1486,13 @@ class JanelaAster(Adw.ApplicationWindow):
             if estado.aplicado_cpu_pct is not None and estado.aplicado_gpu_pct is not None:
                 modo = f"Manual · {estado.aplicado_cpu_pct}% / {estado.aplicado_gpu_pct}%"
         self.valor_modo.set_label(modo)
+        # A seleção em edição ainda não representa o modo aplicado.
+        mostrar_restaurar = (
+            estado.servico_ativo and estado.estado_confirmado
+            and estado.modo in ("manual", "max", "curva")
+        )
+        self.botao_restaurar_auto.set_visible(mostrar_restaurar)
+        self.item_restaurar.set_visible(mostrar_restaurar)
         if estado.mostrar_destaque_restaurar:
             self.botao_restaurar_auto.add_css_class("suggested-action")
         else:
