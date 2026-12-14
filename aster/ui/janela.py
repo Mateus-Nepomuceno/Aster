@@ -524,7 +524,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.linha_modo.add_suffix(self.valor_modo)
         self.grupo_perfis.add(self.linha_modo)
         self.linha_resumo_bateria = _criar_linha_informativa("Bateria")
-        self.valor_resumo_bateria = Gtk.Label(hexpand=True, wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
+        self.valor_resumo_bateria = Gtk.Label(hexpand=True, xalign=1.0, wrap=True, max_width_chars=18, justify=Gtk.Justification.RIGHT)
         self.linha_resumo_bateria.add_suffix(self.valor_resumo_bateria)
         self.grupo_perfis.add(self.linha_resumo_bateria)
         conteudo.append(self.grupo_perfis)
