@@ -245,7 +245,8 @@ elif cmd == 'daemon-reload':
     state['reloads'] += 1
     with open(state_path, 'w', encoding='utf-8') as stream:
         json.dump(state, stream)
-    raise SystemExit(1 if state['reloads'] == 2 else 0)
+    fail_at = int(os.getenv('FAKE_RELOAD_FAIL_AT', '2'))
+    raise SystemExit(1 if fail_at and state['reloads'] == fail_at else 0)
 else:
     raise SystemExit('unexpected fake systemctl command: ' + ' '.join(sys.argv[1:]))
 with open(state_path, 'w', encoding='utf-8') as stream:
@@ -273,6 +274,7 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         script = script.replace('"bibliotecas legadas" 1', '"bibliotecas legadas" 0')
         script = script.replace('"backup de bibliotecas legadas" 1', '"backup de bibliotecas legadas" 0')
         script = script.replace('"backup legado antes da remoção" 1', '"backup legado antes da remoção" 0')
+        script = script.replace('"backup legado" 1', '"backup legado" 0')
         script = script.replace(
             'if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 1 ]; then',
             'if false; then',
@@ -385,6 +387,37 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         self.assertTrue(legacy_bin.is_file())
         self.assertTrue(list((self.prefix / "lib").glob(".aster-backup-*")))
         self.assertTrue(list((self.prefix / "bin").glob(".asterd-backup-*")))
+
+        # Recomeça a partir do estado preservado em fixture e deixa todas as
+        # recargas simuladas passarem; a migração completa deve atravessar as
+        # fases unit movida e restante do conjunto movido.
+        for pasta in (self.prefix / "lib").glob(".aster-backup-*"):
+            shutil.rmtree(pasta)
+        for padrao, diretorio in (
+            (".asterd-backup-*", self.prefix / "bin"),
+            (".asterd.service-backup-*", fake_systemd),
+            (".manifest-backup-*", self.prefix / "share"),
+        ):
+            for backup in diretorio.glob(padrao):
+                backup.unlink()
+        estado.write_text(
+            '{"legacy_enabled":"enabled","legacy_active":"active",'
+            '"aster_enabled":"disabled","aster_active":"inactive","reloads":0}',
+            encoding="utf-8",
+        )
+        resultado_migracao_completa = subprocess.run(
+            ["bash", str(fixture_script), "--update", "--prefix", str(self.prefix),
+             "--systemd-dir", str(fake_systemd)],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "FAKE_SYSTEMCTL_STATE": str(estado), "FAKE_RELOAD_FAIL_AT": "0"},
+        )
+        self.assertEqual(resultado_migracao_completa.returncode, 0, resultado_migracao_completa.stderr)
+        self.assertFalse(legacy_unit.exists())
+        self.assertFalse(legacy_bin.exists())
+        self.assertFalse(legacy_manifest.exists())
+        self.assertFalse((legacy_prefix / "lib" / "nitrofin").exists())
+        self.assertFalse(list((self.prefix / "lib").glob(".aster-backup-*")))
+        self.assertFalse(list(fake_systemd.glob("*.aster-migration-backup-*")))
 
 
 if __name__ == "__main__":
