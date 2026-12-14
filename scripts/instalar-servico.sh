@@ -148,8 +148,8 @@ if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
             exit 1
             ;;
     esac
-    if [ ! -f "$RESOLVED_SYSTEMCTL" ] || [ ! -x "$RESOLVED_SYSTEMCTL" ]; then
-        echo "Erro: --systemctl-bin deve apontar para um executável regular de teste." >&2
+    if [ ! -f "$RESOLVED_SYSTEMCTL" ] || [ ! -x "$RESOLVED_SYSTEMCTL" ] || ! python3 -B -c 'import pathlib,sys; sys.exit(0 if b"NITROFIN_SYSTEMCTL_MOCK=1" in pathlib.Path(sys.argv[1]).read_bytes() else 1)' "$RESOLVED_SYSTEMCTL"; then
+        echo "Erro: --systemctl-bin deve apontar para um mock regular marcado NITROFIN_SYSTEMCTL_MOCK=1." >&2
         exit 1
     fi
     SYSTEMCTL_BIN="$RESOLVED_SYSTEMCTL"
@@ -165,7 +165,7 @@ fi
 # confinado em /tmp, um --systemctl-bin poderia ser uma cópia do systemctl real.
 # A remoção sem systemd também pode executar --restore-auto com privilégios de
 # root; ela só é permitida em ambiente de usuário sem privilégios.
-if [ "$DRY_RUN" -eq 0 ] && [ "$(id -u)" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ "$EUID" -eq 0 ]; then
     if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
         echo "Erro: --systemctl-bin é proibido como root; execute os testes sem privilégios." >&2
         exit 1
@@ -176,7 +176,7 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$(id -u)" -eq 0 ]; then
     fi
 fi
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$SYSTEMD_TEST_MODE" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$SYSTEMD_TEST_MODE" -eq 0 ] && [ "$EUID" -ne 0 ]; then
     echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --systemd-dir descartável para testar)." >&2
     exit 1
 fi
