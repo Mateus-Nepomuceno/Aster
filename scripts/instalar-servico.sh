@@ -20,9 +20,7 @@ set -euo pipefail
 ACTION="install"
 DRY_RUN=0
 NO_SYSTEMD=0
-NO_SYSTEMD_EXPLICIT=0
-SYSTEMD_TEST_MODE=0
-SYSTEMCTL_BIN="systemctl"
+SYSTEMCTL_BIN="/usr/bin/systemctl"
 PREFIX="/opt/nitrofin"
 SYSTEMD_DIR="/etc/systemd/system"
 
@@ -34,7 +32,6 @@ Opções:
   --prefix DIR       Diretório de destino do serviço (padrão: /opt/nitrofin)
   --systemd-dir DIR  Diretório da unit systemd (padrão: /etc/systemd/system)
   --no-systemd       Não invoca systemctl (para validação em ambiente descartável)
-  --systemctl-bin PATH Usa um systemctl falso em diretórios descartáveis (somente testes)
   --update           Atualiza uma instalação existente mantendo remoção limpa
   --uninstall        Restaura ventoinhas para automático e remove todos os arquivos
   --dry-run          Mostra as operações sem alterar nenhum arquivo
@@ -62,17 +59,6 @@ while [ $# -gt 0 ]; do
             ;;
         --no-systemd)
             NO_SYSTEMD=1
-            NO_SYSTEMD_EXPLICIT=1
-            ;;
-        --systemctl-bin)
-            [ $# -ge 2 ] || { echo "Erro: --systemctl-bin exige um caminho." >&2; exit 2; }
-            SYSTEMCTL_BIN="$2"
-            SYSTEMD_TEST_MODE=1
-            shift
-            ;;
-        --systemctl-bin=*)
-            SYSTEMCTL_BIN="${1#*=}"
-            SYSTEMD_TEST_MODE=1
             ;;
         --update)
             ACTION="update"
@@ -128,55 +114,22 @@ is_disposable_path() {
     esac
 }
 
-if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
-    if [ "$NO_SYSTEMD_EXPLICIT" -eq 1 ]; then
-        echo "Erro: --systemctl-bin e --no-systemd não podem ser combinados." >&2
-        exit 1
-    fi
-    if ! is_disposable_path "$RESOLVED_PREFIX" || ! is_disposable_path "$RESOLVED_SYSTEMD"; then
-        echo "Erro: --systemctl-bin só pode ser usado com prefixo e systemd-dir dentro de $TEMP_ROOT." >&2
-        exit 1
-    fi
-    RESOLVED_SYSTEMCTL=$(python3 -B -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$SYSTEMCTL_BIN")
-    if ! is_disposable_path "$RESOLVED_SYSTEMCTL"; then
-        echo "Erro: --systemctl-bin deve apontar para um mock dentro de $TEMP_ROOT." >&2
-        exit 1
-    fi
-    case "$RESOLVED_SYSTEMCTL" in
-        /usr|/usr/*|/bin|/bin/*|/sbin|/sbin/*|/etc|/etc/*|/lib|/lib/*|/lib64|/lib64/*|/opt|/opt/*)
-            echo "Erro: --systemctl-bin deve apontar para um mock fora dos diretórios do sistema." >&2
-            exit 1
-            ;;
-    esac
-    if [ ! -f "$RESOLVED_SYSTEMCTL" ] || [ ! -x "$RESOLVED_SYSTEMCTL" ] || ! python3 -B -c 'import pathlib,sys; sys.exit(0 if b"NITROFIN_SYSTEMCTL_MOCK=1" in pathlib.Path(sys.argv[1]).read_bytes() else 1)' "$RESOLVED_SYSTEMCTL"; then
-        echo "Erro: --systemctl-bin deve apontar para um mock regular marcado NITROFIN_SYSTEMCTL_MOCK=1." >&2
-        exit 1
-    fi
-    SYSTEMCTL_BIN="$RESOLVED_SYSTEMCTL"
-    NO_SYSTEMD=0
-elif [ "$NO_SYSTEMD" -eq 1 ]; then
+if [ "$NO_SYSTEMD" -eq 1 ]; then
     if ! is_disposable_path "$RESOLVED_PREFIX" || ! is_disposable_path "$RESOLVED_SYSTEMD"; then
         echo "Erro: --no-systemd exige --prefix e --systemd-dir dentro de $TEMP_ROOT; caminhos fora da área temporária não podem ser removidos sem confirmação do serviço." >&2
         exit 1
     fi
 fi
 
-# Nunca execute um binário substituto contra um host privilegiado. Mesmo
-# confinado em /tmp, um --systemctl-bin poderia ser uma cópia do systemctl real.
-# A remoção sem systemd também pode executar --restore-auto com privilégios de
-# root; ela só é permitida em ambiente de usuário sem privilégios.
+# A remoção sem systemd pode executar --restore-auto; proíba-a como root.
 if [ "$DRY_RUN" -eq 0 ] && [ "$EUID" -eq 0 ]; then
-    if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
-        echo "Erro: --systemctl-bin é proibido como root; execute os testes sem privilégios." >&2
-        exit 1
-    fi
     if [ "$ACTION" = "uninstall" ] && [ "$NO_SYSTEMD" -eq 1 ]; then
         echo "Erro: --uninstall --no-systemd é proibido como root; use o systemd real para confirmar a restauração automática." >&2
         exit 1
     fi
 fi
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$SYSTEMD_TEST_MODE" -eq 0 ] && [ "$EUID" -ne 0 ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$EUID" -ne 0 ]; then
     echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --systemd-dir descartável para testar)." >&2
     exit 1
 fi
