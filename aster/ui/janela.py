@@ -338,7 +338,8 @@ class JanelaAster(Adw.ApplicationWindow):
         adicionar_badge(self.badge_origem)
         adicionar_badge(self.badge_modo)
         adicionar_badge(self.badge_atualizacao)
-        conteudo.append(faixa_badges)
+        self.detalhes_leitura = Adw.PreferencesGroup(title="Leitura e controle")
+        self.detalhes_leitura.add(faixa_badges)
 
         # Callout de erro de coleta (visível apenas em falha)
         self.caixa_erro, self.rotulo_erro = self._criar_callout(
@@ -373,7 +374,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
         self.grupo_historico = Adw.PreferencesGroup(
             title="Histórico",
-            description="Amostras reais em memória; valores ausentes não são interpolados",
+            description="Leituras desta sessão",
         )
         self.grupo_historico.add_css_class("aster-dashboard-card")
         faixa_periodos = Gtk.FlowBox()
@@ -385,6 +386,7 @@ class JanelaAster(Adw.ApplicationWindow):
         grupo_periodos: Gtk.ToggleButton | None = None
         for minutos, rotulo in ((5, "5 min"), (15, "15 min"), (60, "1 h")):
             botao_periodo = Gtk.ToggleButton(label=rotulo)
+            botao_periodo.add_css_class("aster-period")
             botao_periodo.update_property(
                 [Gtk.AccessibleProperty.LABEL], [f"Exibir histórico de {rotulo}"]
             )
@@ -430,7 +432,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.area_historico.set_hexpand(True)
         self.area_historico.set_draw_func(self._desenhar_historico)
         self.area_historico.update_property(
-            [Gtk.AccessibleProperty.LABEL], ["Gráfico do histórico de temperaturas reais"]
+            [Gtk.AccessibleProperty.LABEL], ["Histórico de temperaturas"]
         )
         self.grupo_historico.add(self.area_historico)
         faixa_eixo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -444,11 +446,11 @@ class JanelaAster(Adw.ApplicationWindow):
         rotulo_agora.add_css_class("dim-label")
         faixa_eixo.append(rotulo_agora)
         self.grupo_historico.add(faixa_eixo)
-        self.resumo_historico = Gtk.Label(label="O histórico real aparecerá após as primeiras leituras.")
+        self.resumo_historico = Gtk.Label(label="Aguardando leituras.")
         self.resumo_historico.set_xalign(0.0)
         self.resumo_historico.set_wrap(True)
         self.resumo_historico.add_css_class("aster-history-summary")
-        self.grupo_historico.add(self.resumo_historico)
+        self.detalhes_leitura.add(self.resumo_historico)
         conteudo.append(self.grupo_historico)
 
         # Grupo: Ventoinhas
@@ -475,7 +477,6 @@ class JanelaAster(Adw.ApplicationWindow):
         # Grupo: Perfis (Acer separado de Energia do sistema)
         self.grupo_perfis = Adw.PreferencesGroup(
             title="Estado do notebook",
-            description="Perfil térmico Acer exibido separadamente da energia do sistema (TuneD/GNOME)",
         )
         self.grupo_perfis.add_css_class("aster-dashboard-card")
         self.caixa_conflito, self.rotulo_conflito = self._criar_callout(
@@ -499,7 +500,11 @@ class JanelaAster(Adw.ApplicationWindow):
         self.linha_perfil_sistema.add_suffix(self.valor_perfil_sistema)
         self.grupo_perfis.add(self.linha_perfil_sistema)
         self.linha_status_ventoinhas = _criar_linha_informativa("Serviço de ventoinhas")
-        self.grupo_perfis.add(self.linha_status_ventoinhas)
+        self.detalhes_leitura.add(self.linha_status_ventoinhas)
+        self.fonte_acer = _criar_linha_informativa("Perfil térmico Acer")
+        self.fonte_sistema = _criar_linha_informativa("Energia do sistema")
+        self.detalhes_leitura.add(self.fonte_acer)
+        self.detalhes_leitura.add(self.fonte_sistema)
         self.linha_resumo_bateria = _criar_linha_informativa("Bateria")
         self.grupo_perfis.add(self.linha_resumo_bateria)
         conteudo.append(self.grupo_perfis)
@@ -554,6 +559,7 @@ class JanelaAster(Adw.ApplicationWindow):
         detalhes = Gtk.Expander(label="Detalhes da bateria e do sistema")
         detalhes.set_expanded(False)
         detalhes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        detalhes_box.append(self.detalhes_leitura)
         detalhes_box.append(self.grupo_bateria)
         detalhes_box.append(self.grupo_opcionais)
         detalhes_box.append(self.grupo_equipamento)
@@ -642,7 +648,7 @@ class JanelaAster(Adw.ApplicationWindow):
                 (
                     "O controle será habilitado após a autorização do sistema e a confirmação do serviço."
                     if self.iniciar_servico_ao_abrir
-                    else "Operando em modo somente leitura. Nenhuma alteração de ventoinhas está habilitada."
+                    else "Somente leitura."
                 ),
             )
             if self.iniciar_servico_ao_abrir:
@@ -672,7 +678,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.badge_status_controle = _criar_badge("Verificando serviço…", ("aster-pill-muted",))
         topo.append(self.badge_origem_controle)
         topo.append(self.badge_status_controle)
-        painel.append(topo)
+        self.detalhes_leitura.add(topo)
 
         self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
         self.botao_restaurar_auto.set_tooltip_text(
@@ -803,10 +809,13 @@ class JanelaAster(Adw.ApplicationWindow):
         self.grupo_controle.add(painel)
 
         self.linha_evento_controle = _criar_linha_informativa(
-            "Estado confirmado do controlador",
+            "Última resposta do controlador",
             "Aguardando resposta do serviço asterd…",
         )
-        self.grupo_controle.add(self.linha_evento_controle)
+        self.detalhes_leitura.add(self.linha_evento_controle)
+        self.resumo_acao = Gtk.Label(wrap=True, xalign=0)
+        self.resumo_acao.add_css_class("caption")
+        painel.append(self.resumo_acao)
 
         rodape = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
@@ -1391,6 +1400,10 @@ class JanelaAster(Adw.ApplicationWindow):
         if estado.ultimo_evento:
             detalhes_evento.append(estado.ultimo_evento)
         self.linha_evento_controle.set_subtitle(" • ".join(detalhes_evento))
+        self.resumo_acao.set_label(" • ".join(detalhes_evento))
+        self.resumo_acao.set_visible(
+            not estado.estado_confirmado or estado.modo != "auto" or bool(estado.erro_controle)
+        )
 
     def _controles_podem_ser_acionados(self) -> bool:
         estado = self.estado_controle_atual
@@ -1439,41 +1452,33 @@ class JanelaAster(Adw.ApplicationWindow):
             return
         ctrl = self.estado_controle_atual
 
-        subtitulo_origem = "Dados simulados" if estado.eh_simulado else "Leitura real"
-        if ctrl.cliente_configurado and ctrl.servico_ativo:
-            sufixo_modo = (
-                f"Controle simulado ({ctrl.modo_texto})"
-                if ctrl.eh_simulado
-                else f"Controle ativo ({ctrl.modo_texto})"
-            )
-        else:
-            sufixo_modo = "Somente leitura"
-        self.titulo_janela.set_subtitle(f"{subtitulo_origem} • {sufixo_modo}")
+        simulado = estado.eh_simulado or (ctrl.cliente_configurado and ctrl.eh_simulado)
+        modo = "Somente leitura" if simulado else "Leitura real • Somente leitura"
+        if (
+            ctrl.estado_confirmado and ctrl.servico_ativo
+            and not simulado and telemetria_termica_valida(estado)
+        ):
+            modo = f"Controle ativo • {ctrl.modo_texto}"
+        horario = "Desatualizado" if estado.desatualizado else "Atualizado"
+        self.titulo_janela.set_subtitle(f"{modo} • {horario} às {estado.horario_texto}")
 
         # Banner superior prioriza erro de coleta, depois emergência térmica, depois modo simulado
+        prefixo = "Simulação • " if simulado else ""
         if estado.desatualizado:
-            self.banner.set_title(estado.banner_titulo)
+            self.banner.set_title(prefixo + estado.banner_titulo)
             self.banner.set_button_label("Tentar novamente")
             self.banner.set_revealed(True)
         elif ctrl.emergencia_termica:
             self.banner.set_title(
-                "Emergência térmica ativa — ventoinhas em 100% pelo serviço de proteção."
+                prefixo + "Emergência térmica ativa — ventoinhas em 100% pelo serviço de proteção."
             )
             self.banner.set_button_label("")
             self.banner.set_revealed(True)
-        elif estado.eh_simulado or (ctrl.cliente_configurado and ctrl.eh_simulado):
-            if estado.eh_simulado and ctrl.cliente_configurado and ctrl.eh_simulado:
-                titulo_banner = (
-                    "Modo simulado ativo (telemetria e controle) — "
-                    "nenhuma leitura ou escrita física no equipamento."
-                )
-            elif ctrl.cliente_configurado and ctrl.eh_simulado:
-                titulo_banner = (
-                    "Controle de ventoinhas simulado — "
-                    "nenhum comando físico está sendo enviado ao hardware."
-                )
+        elif simulado:
+            if estado.eh_simulado:
+                titulo_banner = "Dados simulados • Nenhum comando será enviado ao equipamento."
             else:
-                titulo_banner = estado.banner_titulo
+                titulo_banner = "Telemetria real • Controle simulado, sem comandos físicos."
             self.banner.set_title(titulo_banner)
             self.banner.set_button_label("")
             self.banner.set_revealed(True)
@@ -1501,6 +1506,11 @@ class JanelaAster(Adw.ApplicationWindow):
         """Reflete um EstadoPainel imutável em todos os widgets de telemetria."""
         self.estado_atual = estado
         self._atualizar_cabecalho_e_badges()
+
+        self.grupo_historico.set_description(
+            "Sem registro de amostras na simulação" if estado.eh_simulado else "Leituras desta sessão"
+        )
+        self._atualizar_resumo_historico()
 
         # Badges
         self.badge_origem.set_label(estado.origem_texto)
@@ -1551,9 +1561,12 @@ class JanelaAster(Adw.ApplicationWindow):
                 indicador.add_css_class("active-profile")
             else:
                 indicador.remove_css_class("active-profile")
+        self.fonte_acer.set_visible(perfis.acer_disponivel)
+        self.fonte_sistema.set_visible(perfis.sistema_disponivel)
         self.valor_perfil_acer.set_label(perfis.acer_ativo)
         if perfis.acer_disponivel:
-            self.linha_perfil_acer.set_subtitle(
+            self.linha_perfil_acer.set_subtitle("")
+            self.fonte_acer.set_subtitle(
                 f"Fonte: {perfis.acer_fonte} • Opções: {perfis.acer_opcoes_texto}"
             )
             self.valor_perfil_acer.remove_css_class("aster-metric-muted")
@@ -1565,7 +1578,8 @@ class JanelaAster(Adw.ApplicationWindow):
 
         self.valor_perfil_sistema.set_label(perfis.sistema_ativo)
         if perfis.sistema_disponivel:
-            self.linha_perfil_sistema.set_subtitle(
+            self.linha_perfil_sistema.set_subtitle("")
+            self.fonte_sistema.set_subtitle(
                 f"Serviço: {perfis.sistema_servico} • Opções: {perfis.sistema_opcoes_texto}"
             )
             self.valor_perfil_sistema.remove_css_class("aster-metric-muted")
@@ -1737,7 +1751,6 @@ class JanelaAster(Adw.ApplicationWindow):
         limite = agora - MAX_IDADE_HISTORICO_SEGUNDOS
         while self._amostras_historico and self._amostras_historico[0][0] < limite:
             self._amostras_historico.popleft()
-        self._atualizar_resumo_historico()
 
     def _ao_escolher_periodo(self, botao: Gtk.ToggleButton, minutos: int) -> None:
         if not botao.get_active():
@@ -1757,7 +1770,7 @@ class JanelaAster(Adw.ApplicationWindow):
             return
         if not amostras:
             self.resumo_historico.set_label(
-                "Nenhuma amostra real neste período. O histórico é local à sessão e não é preenchido com valores simulados."
+                "Sem amostras neste período."
             )
         else:
             linhas = []
@@ -1779,6 +1792,9 @@ class JanelaAster(Adw.ApplicationWindow):
                 )
             self.resumo_historico.set_label("\n".join(linhas) or "Séries indisponíveis neste período.")
         if self.area_historico is not None:
+            self.area_historico.update_property(
+                [Gtk.AccessibleProperty.DESCRIPTION], [self.resumo_historico.get_label()]
+            )
             self.area_historico.queue_draw()
 
     def _desenhar_historico(self, area, contexto, largura: int, altura: int, _dados=None) -> None:
@@ -1852,10 +1868,9 @@ class JanelaAster(Adw.ApplicationWindow):
                         )
 
                 if chave == "cpu":
-                    contexto.move_to(pontos[0][0], y1)
-                    contexto.line_to(*pontos[0])
                     curva_suave()
                     contexto.line_to(pontos[-1][0], y1)
+                    contexto.line_to(pontos[0][0], y1)
                     contexto.close_path()
                     contexto.set_source_rgba(*cores[chave][:3], 0.16)
                     contexto.fill()

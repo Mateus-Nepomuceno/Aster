@@ -79,9 +79,9 @@ preferencesgroup > label.title,
 }
 
 .aster-pill-readonly {
-  background-color: alpha(@accent_bg_color, 0.14);
-  color: @accent_color;
-  border-color: alpha(@accent_color, 0.32);
+  background-color: alpha(#8161dc, 0.14);
+  color: @window_fg_color;
+  border-color: alpha(#8161dc, 0.4);
 }
 
 .aster-pill-muted {
@@ -117,11 +117,11 @@ preferencesgroup > label.title,
 
 .aster-temperature-panel {
   background-image:
-    linear-gradient(transparent 66%, alpha(#5036bd, 0.67) 82%, transparent),
-    linear-gradient(alpha(#5036bd, 0.28), alpha(#5036bd, 0.28)),
-    radial-gradient(ellipse 16% 35% at 19% 55%, #5036bd 12%, transparent),
-    radial-gradient(ellipse 16% 35% at 50% 55%, #5036bd 12%, transparent),
-    radial-gradient(ellipse 16% 35% at 81% 55%, #5036bd 12%, transparent),
+    linear-gradient(alpha(#5036bd, 0) 66%, alpha(#5036bd, 0.48) 82%, alpha(#5036bd, 0)),
+    linear-gradient(alpha(#5036bd, 0.38), alpha(#5036bd, 0.38)),
+    radial-gradient(ellipse 16% 35% at 19% 55%, #5036bd 12%, alpha(#5036bd, 0)),
+    radial-gradient(ellipse 16% 35% at 50% 55%, #5036bd 12%, alpha(#5036bd, 0)),
+    radial-gradient(ellipse 16% 35% at 81% 55%, #5036bd 12%, alpha(#5036bd, 0)),
     url("assets/temperaturas.svg");
   background-size: 100% 100%;
   padding: 0.65em;
@@ -178,7 +178,7 @@ preferencesgroup > label.title,
 }
 
 .aster-gauge-reading {
-  font-size: 1.35em;
+  font-size: 2.4em;
   font-weight: 700;
 }
 
@@ -194,7 +194,7 @@ preferencesgroup > label.title,
 }
 
 .aster-fan-card .aster-control-panel {
-  padding: 0.5em 0 0;
+  padding: 0;
   border: none;
   border-radius: 0;
   background-color: transparent;
@@ -295,4 +295,12 @@ togglebutton:focus-visible {
 .aster-profile.active-profile {
   color: white;
   background-color: #5939c9;
+}
+
+.aster-period:checked,
+.aster-fan-card button.suggested-action,
+.aster-fan-card button:checked,
+.aster-fan-card scale highlight {
+  background-color: #5939c9;
+  color: white;
 }
