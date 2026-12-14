@@ -50,10 +50,38 @@ class EstadoControleUI:
     acesso_negado: bool = False
     erro_controle: str | None = None
     mostrar_destaque_restaurar: bool = False
+    estado_confirmado: bool = True
 
 
 def _formatar_pct(valor: int | None) -> str:
     return f"{valor}%" if valor is not None else "Indisponível"
+
+
+def _estado_sem_confirmacao(estado: EstadoControleUI) -> EstadoControleUI:
+    """Remove o último status do serviço, que não confirma o estado físico atual."""
+    return replace(
+        estado,
+        estado_confirmado=False,
+        modo="auto",
+        modo_texto="Indisponível (estado não confirmado)",
+        preset_curva=None,
+        preset_curva_texto=None,
+        alvo_cpu_pct=None,
+        alvo_gpu_pct=None,
+        aplicado_cpu_pct=None,
+        aplicado_gpu_pct=None,
+        piso_seguranca_ativo=False,
+        piso_resumo_texto=None,
+        emergencia_termica=False,
+        emergencia_texto=None,
+        falhas_sensor_consecutivas=0,
+        ultimo_evento=(
+            "O último status do serviço não confirma o estado atual das ventoinhas. "
+            "Consulte a leitura do firmware."
+        ),
+        horario_texto="",
+        mostrar_destaque_restaurar=False,
+    )
 
 
 def descrever_piso_seguranca(estado: EstadoControleVentoinhas) -> str | None:
@@ -100,6 +128,7 @@ def construir_estado_controle_sem_servico() -> EstadoControleUI:
         acesso_negado=False,
         erro_controle=None,
         mostrar_destaque_restaurar=False,
+        estado_confirmado=False,
     )
 
 
@@ -189,25 +218,23 @@ def marcar_erro_controle(
 
     if isinstance(erro, ServicoIndisponivel):
         return replace(
-            base,
+            _estado_sem_confirmacao(base),
             cliente_configurado=True,
             servico_ativo=False,
             controles_habilitados=False,
             status_servico_texto="Serviço nitrofind indisponível",
             acesso_negado=False,
             erro_controle=detalhe,
-            mostrar_destaque_restaurar=False,
         )
 
     if isinstance(erro, AcessoNegadoControle):
         return replace(
-            base,
+            _estado_sem_confirmacao(base),
             cliente_configurado=True,
             controles_habilitados=False,
             status_servico_texto="Permissão negada pelo serviço nitrofind",
             acesso_negado=True,
             erro_controle=detalhe,
-            mostrar_destaque_restaurar=False,
         )
 
     return replace(

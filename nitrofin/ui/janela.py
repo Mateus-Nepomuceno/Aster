@@ -717,8 +717,11 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         self._sincronizando_controles = True
         try:
             self._painel_modo_visivel = estado.modo
-            if estado.modo in self.botoes_modo:
+            if estado.estado_confirmado and estado.modo in self.botoes_modo:
                 self.botoes_modo[estado.modo].set_active(True)
+            elif not estado.estado_confirmado:
+                for botao in self.botoes_modo.values():
+                    botao.set_active(False)
             self.painel_manual.set_visible(estado.modo == "manual")
             self.painel_curva.set_visible(estado.modo == "curva")
 

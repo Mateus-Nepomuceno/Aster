@@ -88,13 +88,42 @@ class TesteModeloControle(unittest.TestCase):
         negado = marcar_erro_controle(base, AcessoNegadoControle("grupo nao autorizado"), eh_simulado=True)
         self.assertTrue(negado.acesso_negado)
         self.assertFalse(negado.controles_habilitados)
-        self.assertEqual(negado.modo, "auto")
+        self.assertFalse(negado.estado_confirmado)
+        self.assertEqual(negado.modo_texto, "Indisponível (estado não confirmado)")
         self.assertIn("grupo nao autorizado", negado.erro_controle or "")
 
         invalido = marcar_erro_controle(base, ComandoInvalidoControle("fora da faixa"), eh_simulado=True)
         self.assertTrue(invalido.controles_habilitados)
         self.assertEqual(invalido.modo, "auto")
         self.assertIn("fora da faixa", invalido.erro_controle or "")
+
+    def test_servico_indisponivel_descarta_modo_maximo_obsoleto(self):
+        ultimo_status = construir_estado_controle(
+            EstadoControleVentoinhas(
+                servico_ativo=True,
+                origem="real",
+                modo="max",
+                alvo_cpu_pct=100,
+                alvo_gpu_pct=100,
+                aplicado_cpu_pct=100,
+                aplicado_gpu_pct=100,
+                ultimo_evento="Ventoinhas definidas em velocidade máxima (100%).",
+            )
+        )
+
+        estado = marcar_erro_controle(
+            ultimo_status,
+            ServicoIndisponivel("socket ausente"),
+        )
+
+        self.assertFalse(estado.servico_ativo)
+        self.assertFalse(estado.controles_habilitados)
+        self.assertFalse(estado.estado_confirmado)
+        self.assertEqual(estado.modo_texto, "Indisponível (estado não confirmado)")
+        self.assertIsNone(estado.aplicado_cpu_pct)
+        self.assertIsNone(estado.aplicado_gpu_pct)
+        self.assertNotIn("100%", estado.ultimo_evento)
+        self.assertIn("não confirma o estado atual", estado.ultimo_evento)
 
     def test_cli_simulado_controle_e_fallback(self):
         parser = criar_parser()
