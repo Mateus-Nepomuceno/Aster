@@ -83,6 +83,18 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.assertIn('[ "$EUID" -eq 0 ]', texto)
         self.assertIn('[ "$EUID" -ne 0 ]', texto)
         self.assertNotIn('$(id -u)', texto)
+        self.assertIn('if [ "$NO_SYSTEMD" -eq 1 ]; then', texto)
+
+    def test_tmpdir_nao_muda_raiz_descartavel(self):
+        resultado = self._rodar(
+            "--prefix", "/var/opt/nitrofin",
+            "--systemd-dir", "/var/opt/nitrofin-test-units",
+            "--no-systemd",
+            "--dry-run",
+            env={"TMPDIR": "/var/opt"},
+        )
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn("--no-systemd exige", resultado.stderr)
 
     def test_uninstall_recusa_manifesto_com_unit_em_outro_diretorio(self):
         outro_systemd = self.base / "systemd-outro"
