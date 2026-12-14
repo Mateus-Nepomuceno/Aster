@@ -374,13 +374,13 @@ validar_unit_legada() {
 validar_caminhos_legados() {
     local par originais=0 backups=0
     for par in "$LEGACY_PREFIX" "$LEGACY_BINDIR" "$LEGACY_BIN_DAEMON" \
-               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE" \
+               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_LIBDIR/nitrofin" "$LEGACY_UNIT_FILE" \
                "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
         if ! rejeitar_cadeia_symlink "instalação legada" "$par" 1; then
             return 1
         fi
     done
-    for par in "$LEGACY_UNIT_FILE" "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR"; do
+    for par in "$LEGACY_UNIT_FILE" "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR/nitrofin"; do
         if [ -e "$par" ] || [ -L "$par" ]; then
             originais=$((originais + 1))
         fi
@@ -395,14 +395,19 @@ validar_caminhos_legados() {
     if [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; then
         return 0
     fi
-    if { [ "$originais" -ne 0 ] && [ "$originais" -ne 4 ]; } || \
-       { [ "$backups" -ne 0 ] && [ "$backups" -ne 4 ]; } || \
-       { [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; }; then
+    # Estados transitórios permitidos pela ordem de movimentação são:
+    # conjunto original completo; unit isolada no backup; conjunto completo
+    # isolado. Outros subconjuntos significam falha parcial e são recusados.
+    if ! { { [ "$originais" -eq 4 ] && [ "$backups" -eq 0 ]; } || \
+           { [ "$originais" -eq 3 ] && [ "$backups" -eq 1 ] && \
+             [ ! -e "$LEGACY_UNIT_FILE" ] && [ -e "$LEGACY_UNIT_BACKUP" ] && \
+             [ ! -e "$LEGACY_BIN_BACKUP" ] && [ ! -e "$LEGACY_MANIFEST_BACKUP" ] && [ ! -e "$LEGACY_LIB_BACKUP" ]; } || \
+           { [ "$originais" -eq 0 ] && [ "$backups" -eq 4 ]; }; }; then
         echo "Erro: instalação/backup Nitrofin está parcial; recuperação não é segura." >&2
         return 1
     fi
-    if [ -d "$LEGACY_LIBDIR" ]; then
-        validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1 || return 1
+    if [ -d "$LEGACY_LIBDIR/nitrofin" ]; then
+        validar_arvore_sem_symlinks "$LEGACY_LIBDIR/nitrofin" "bibliotecas legadas" 1 || return 1
     fi
     if [ -d "$LEGACY_LIB_BACKUP" ]; then
         validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup de bibliotecas legadas" 1 || return 1
