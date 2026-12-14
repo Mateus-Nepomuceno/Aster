@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import time
 
 from aster.controle_contrato import (
@@ -215,6 +215,61 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         self.addCleanup(janela.destroy)
         self._aguardar_coleta(janela)
         return janela
+
+    def test_historico_fixo_de_cinco_minutos(self):
+        janela = self._janela_com_status_injetado()
+        self.assertEqual(janela.eixo_historico.get_text(), "Há 5 min")
+        self.assertIsNone(janela.grupo_historico.get_header_suffix())
+        with patch("aster.ui.janela.time.time", return_value=1000):
+            janela._amostras_historico.clear()
+            janela._amostras_historico.extend([(699, {"cpu": 80}), (700, {"cpu": 52}), (999, {"cpu": 54})])
+            janela._atualizar_resumo_historico()
+            self.assertEqual([ts for ts, _ in janela._amostras_periodo()], [700, 999])
+            self.assertIn("52–54", janela.resumo_historico.get_text())
+
+    def test_cartoes_mapeados_durante_coleta_grafico_e_perfil(self):
+        from gi.repository import GLib
+
+        janela = self._janela_com_status_injetado()
+        janela.present()
+        contexto = GLib.MainContext.default()
+        cartoes = (janela.grupo_sensores, janela.cartao_ventoinhas, janela.grupo_historico,
+                   janela.area_historico, janela.grupo_perfis, *janela.cartoes_sensor)
+        eventos = []
+        for widget in cartoes:
+            self.assertTrue(widget.get_mapped())
+            for sinal in ("unmap", "hide"):
+                widget.connect(sinal, lambda w, evento=sinal: eventos.append(evento))
+
+        provedor = janela.provedor.coletar_snapshot
+        completo = provedor.return_value
+        parcial = replace(completo, sensores=tuple(s for s in completo.sensores if s.chave != "cpu"))
+        # Exercita a fonte GLib de atualização enquanto o GTK processa frames.
+        inicial = provedor.call_count
+        timer = GLib.timeout_add(40, janela._ao_temporizador)
+        try:
+            limite = time.monotonic() + 2
+            while provedor.call_count < inicial + 3 and time.monotonic() < limite:
+                contexto.iteration(False)
+                time.sleep(0.002)
+        finally:
+            GLib.source_remove(timer)
+        self._aguardar_coleta(janela)
+        self.assertGreaterEqual(provedor.call_count, inicial + 3)
+        for snapshot in (completo, parcial, completo):
+            provedor.return_value = snapshot
+            janela._ao_temporizador()
+            self._aguardar_coleta(janela)
+            janela.area_historico.queue_draw()
+            for _ in range(8):
+                contexto.iteration(False)
+            cpu = janela._sensores_ui["cpu"][2]
+            self.assertEqual(cpu.get_text() == "Indisponível", snapshot is parcial)
+        janela.indicadores_perfil["Desempenho"][0].emit("clicked")
+        self._aguardar_coleta(janela)
+        self.assertEqual(eventos, [])
+        self.assertTrue(all(w.get_visible() and w.get_mapped() for w in cartoes))
+        self.assertEqual(tuple(janela.cartoes_sensor), cartoes[-3:])
 
     def test_menu_persiste_na_coleta_mas_acoes_ficam_bloqueadas(self):
         from gi.repository import GLib

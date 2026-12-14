@@ -292,28 +292,18 @@ togglebutton:focus-visible {
   color: @card_fg_color;
 }
 
+.aster-refreshing .aster-profile:disabled,
+.aster-refreshing .aster-fan-card button:disabled,
+.aster-refreshing .aster-fan-card scale:disabled {
+  transition: opacity 100ms ease 120ms;
+}
+
 .aster-profile.active-profile {
   border-color: #b59afa;
   color: white;
   background-color: #5939c9;
 }
 
-.aster-periods {
-  background-color: alpha(currentColor, 0.08);
-  padding: 4px;
-  border-radius: 13px;
-}
-.aster-period {
-  background: transparent;
-  padding: 4px 9px;
-  min-height: 26px;
-  min-width: 0;
-  border-radius: 9px;
-}
-.aster-period:checked {
-  background-color: #aa89ff;
-  color: #19191c;
-}
 .aster-state .aster-metric-value {
   font-size: 1em;
   font-weight: 400;

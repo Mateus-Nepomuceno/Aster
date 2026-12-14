@@ -50,7 +50,8 @@ from aster.ui.tarefas import (
 )
 
 ASSETS_DIR = Path(__file__).with_name("assets")
-MAX_IDADE_HISTORICO_SEGUNDOS = 60 * 60
+PERIODO_MINUTOS = 5
+MAX_IDADE_HISTORICO_SEGUNDOS = PERIODO_MINUTOS * 60
 
 
 def _cor_heat(valor: float) -> tuple[float, float, float, float]:
@@ -71,6 +72,8 @@ def _criar_badge(texto: str, classes: tuple[str, ...]) -> Gtk.Label:
 
 
 def _definir_classes_badge(label: Gtk.Label, classe_ativa: str) -> None:
+    if label.has_css_class(classe_ativa):
+        return
     todas = (
         "aster-pill-real",
         "aster-pill-simulado",
@@ -123,14 +126,14 @@ class JanelaAster(Adw.ApplicationWindow):
         self._erro_perfil = None
         self._inicio_automatico_solicitado = False
         self._amostras_historico: deque[tuple[float, dict[str, float]]] = deque(maxlen=1800)
-        self._periodo_historico_minutos = 15
         self._timer_validade_id: int | None = None
         self._timer_historico_id: int | None = None
         self._cancelamento_inicio_servico = None
         self._limite_espera_socket_us: int | None = None
         self._servico_ativo_aguardando_telemetria = False
         self._sensores_ui = {}
-        self._ordem_sensores = None
+        self._ultimos_sensores: dict[str, ItemSensorUI] = {}
+        self._ultimas_ventoinhas: dict[str, ItemVentoinhaUI | None] = {}
         self.canais = {}
         self.seletor_modo = None
         self._linhas_avisos: list[Adw.ActionRow] = []
@@ -161,7 +164,6 @@ class JanelaAster(Adw.ApplicationWindow):
         self.area_historico: Gtk.DrawingArea | None = None
         self.resumo_historico: Gtk.Label | None = None
         self.eixo_historico: Gtk.Label | None = None
-        self.botoes_periodo: dict[int, Gtk.ToggleButton] = {}
         self.cartoes_sensor: list[Gtk.Widget] = []
         self.caixa_sensores: Gtk.FlowBox | None = None
         self.logo_aster: Gtk.Picture | None = None
@@ -404,24 +406,6 @@ class JanelaAster(Adw.ApplicationWindow):
             description="Leituras desta sessão",
         )
         self.grupo_historico.add_css_class("aster-dashboard-card")
-        faixa_periodos = Gtk.Box(spacing=2)
-        faixa_periodos.add_css_class("aster-periods")
-        grupo_periodos: Gtk.ToggleButton | None = None
-        for minutos, rotulo in ((5, "5 min"), (15, "15 min"), (60, "1 h")):
-            botao_periodo = Gtk.ToggleButton(label=rotulo)
-            botao_periodo.add_css_class("aster-period")
-            botao_periodo.update_property(
-                [Gtk.AccessibleProperty.LABEL], [f"Exibir histórico de {rotulo}"]
-            )
-            if grupo_periodos is None:
-                grupo_periodos = botao_periodo
-            else:
-                botao_periodo.set_group(grupo_periodos)
-            botao_periodo.set_active(minutos == 15)
-            botao_periodo.connect("toggled", self._ao_escolher_periodo, minutos)
-            faixa_periodos.append(botao_periodo)
-            self.botoes_periodo[minutos] = botao_periodo
-        self.grupo_historico.set_header_suffix(faixa_periodos)
         legenda = Gtk.FlowBox()
         legenda.set_halign(Gtk.Align.START)
         legenda.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -460,7 +444,7 @@ class JanelaAster(Adw.ApplicationWindow):
         )
         self.grupo_historico.add(self.area_historico)
         faixa_eixo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.eixo_historico = Gtk.Label(label="Há 15 min")
+        self.eixo_historico = Gtk.Label(label=f"Há {PERIODO_MINUTOS} min")
         self.eixo_historico.set_xalign(0.0)
         self.eixo_historico.set_hexpand(True)
         self.eixo_historico.add_css_class("dim-label")
@@ -1573,6 +1557,11 @@ class JanelaAster(Adw.ApplicationWindow):
 
     def _atualizar_sensibilidade_controle(self) -> None:
         habilitado = self._controles_podem_ser_acionados()
+        # A trava é imediata. Só a transição de opacidade aguarda a coleta breve.
+        if self._coletando and self._status_valido():
+            self.add_css_class("aster-refreshing")
+        else:
+            self.remove_css_class("aster-refreshing")
         if self.seletor_modo is not None:
             # Desabilitar o MenuButton fecha o popover no GTK. Durante a coleta
             # só a âncora permanece ativa, nunca os itens que enviam comandos.
@@ -1720,6 +1709,8 @@ class JanelaAster(Adw.ApplicationWindow):
                 [Gtk.AccessibleProperty.LABEL],
                 [f"{nome}, ativo" if ativo else f"{nome}, selecione para solicitar alteração"],
             )
+            if ativo == indicador.has_css_class("active-profile"):
+                continue
             if ativo:
                 indicador.add_css_class("active-profile")
             else:
@@ -1787,26 +1778,32 @@ class JanelaAster(Adw.ApplicationWindow):
 
     def _atualizar_sensores(self, sensores: tuple[ItemSensorUI, ...]) -> None:
         assert self.caixa_sensores is not None
-        ordem = {"cpu": 0, "sistema": 1, "gpu": 2}
-        itens = sorted(sensores, key=lambda item: ordem.get(item.chave, 3))
-        chaves = tuple(item.chave for item in itens)
-        if chaves != self._ordem_sensores:
-            self._ordem_sensores = chaves
-            self.caixa_sensores.remove_all()
-            self.cartoes_sensor.clear()
-            self._sensores_ui.clear()
-            if not itens:
-                self.caixa_sensores.append(Gtk.Label(label="Sem sensores nesta coleta.", wrap=True))
-            for sensor in itens:
-                self._criar_sensor(sensor.chave)
+        leituras = {sensor.chave: sensor for sensor in sensores}
+        # Ausência em uma coleta não altera a composição nem preserva números antigos.
+        nomes = {"cpu": "Processador", "sistema": "Sistema", "gpu": "GPU"}
+        for chave in (*nomes, *leituras):
+            if chave not in self._sensores_ui:
+                self._criar_sensor(chave)
 
-        for sensor in itens:
+        for chave in self._sensores_ui:
+            sensor = leituras.get(chave)
+            anterior = self._ultimos_sensores.get(chave)
+            if sensor is None:
+                nome = anterior.rotulo if anterior else nomes.get(chave, chave)
+                sensor = ItemSensorUI(
+                    chave=chave, rotulo=nome, valor_texto="Indisponível",
+                    detalhe="Sem leitura nesta coleta", badge_texto=None,
+                    disponivel=False, nivel_alerta="indisponivel",
+                    rotulo_acessivel=f"{nome}: sem leitura nesta coleta",
+                )
+            if sensor == anterior:
+                continue
+            self._ultimos_sensores[chave] = sensor
             cartao, grafico, valor, rotulo, detalhe = self._sensores_ui[sensor.chave]
             for widget in (cartao, grafico):
                 widget.update_property([Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel])
             cartao.set_tooltip_text(sensor.detalhe)
             rotulo.set_label("GPU" if sensor.chave == "gpu" else sensor.rotulo)
-            grafico.set_draw_func(self._desenhar_arco, sensor.temperatura_c if sensor.disponivel else None)
             grafico.queue_draw()
             detalhe.set_visible(not sensor.disponivel)
             if sensor.disponivel:
@@ -1830,6 +1827,7 @@ class JanelaAster(Adw.ApplicationWindow):
         cartao.add_css_class("aster-metric-card")
         grafico = Gtk.DrawingArea(content_width=140, content_height=138, hexpand=True)
         grafico.add_css_class("aster-gauge")
+        grafico.set_draw_func(self._desenhar_sensor, chave)
         valor = Gtk.Label(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, margin_top=20, wrap=True)
         overlay = Gtk.Overlay(child=grafico)
         overlay.add_overlay(valor)
@@ -1843,6 +1841,11 @@ class JanelaAster(Adw.ApplicationWindow):
         self.caixa_sensores.append(cartao)
         self.cartoes_sensor.append(cartao)
         self._sensores_ui[chave] = cartao, grafico, valor, rotulo, detalhe
+
+    def _desenhar_sensor(self, area, contexto, largura, altura, chave):
+        sensor = self._ultimos_sensores[chave]
+        self._desenhar_arco(area, contexto, largura, altura,
+                            sensor.temperatura_c if sensor.disponivel else None)
 
     @staticmethod
     def _desenhar_nivel(area, cr, largura, altura, nivel):
@@ -1931,16 +1934,8 @@ class JanelaAster(Adw.ApplicationWindow):
         while self._amostras_historico and self._amostras_historico[0][0] < limite:
             self._amostras_historico.popleft()
 
-    def _ao_escolher_periodo(self, botao: Gtk.ToggleButton, minutos: int) -> None:
-        if not botao.get_active():
-            return
-        self._periodo_historico_minutos = minutos
-        if self.eixo_historico is not None:
-            self.eixo_historico.set_label(f"Há {minutos} min")
-        self._atualizar_resumo_historico()
-
     def _amostras_periodo(self) -> list[tuple[float, dict[str, float]]]:
-        limite = time.time() - self._periodo_historico_minutos * 60
+        limite = time.time() - MAX_IDADE_HISTORICO_SEGUNDOS
         return [item for item in self._amostras_historico if item[0] >= limite]
 
     def _atualizar_resumo_historico(self) -> None:
@@ -2007,8 +2002,8 @@ class JanelaAster(Adw.ApplicationWindow):
             contexto.move_to(x0, y)
             contexto.line_to(x1, y)
             contexto.stroke()
-        inicio = time.time() - self._periodo_historico_minutos * 60
         fim = time.time()
+        inicio = fim - MAX_IDADE_HISTORICO_SEGUNDOS
         largura_plot, altura_plot = x1 - x0, y1 - y0
         cores = {
             "cpu": (0.72, 0.62, 1.0, 1.0) if tema_escuro else (0.31, 0.21, 0.74, 1.0),
@@ -2075,6 +2070,9 @@ class JanelaAster(Adw.ApplicationWindow):
         leituras = {item.chave: item for item in ventoinhas}
         for chave, (_, linha, rpm) in self.canais.items():
             item = leituras.get(chave)
+            if chave in self._ultimas_ventoinhas and self._ultimas_ventoinhas[chave] == item:
+                continue
+            self._ultimas_ventoinhas[chave] = item
             nome = f"Ventoinha {chave.upper()}"
             linha.set_title(chave.upper())
             detalhe = item.detalhe if item else "Canal não reportado"
