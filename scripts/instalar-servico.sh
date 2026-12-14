@@ -326,10 +326,10 @@ LEGACY_STATEDIR="$LEGACY_PREFIX/share"
 LEGACY_MANIFEST="$LEGACY_STATEDIR/manifest-servico.txt"
 LEGACY_BIN_DAEMON="$LEGACY_BINDIR/nitrofind"
 LEGACY_UNIT_FILE="$RESOLVED_SYSTEMD/nitrofind.service"
-LEGACY_UNIT_BACKUP="${LEGACY_UNIT_FILE}.aster-migration-backup-$$"
-LEGACY_BIN_BACKUP="${LEGACY_BIN_DAEMON}.aster-migration-backup-$$"
-LEGACY_MANIFEST_BACKUP="${LEGACY_MANIFEST}.aster-migration-backup-$$"
-LEGACY_LIB_BACKUP="$LEGACY_PREFIX/.nitrofin-lib-migration-backup-$$"
+LEGACY_UNIT_BACKUP="${LEGACY_UNIT_FILE}.aster-migration-backup-$TXN_TAG"
+LEGACY_BIN_BACKUP="${LEGACY_BIN_DAEMON}.aster-migration-backup-$TXN_TAG"
+LEGACY_MANIFEST_BACKUP="${LEGACY_MANIFEST}.aster-migration-backup-$TXN_TAG"
+LEGACY_LIB_BACKUP="$LEGACY_PREFIX/.nitrofin-lib-migration-backup-$TXN_TAG"
 
 validar_unit_legada() {
     local stop_post
@@ -372,15 +372,35 @@ validar_unit_legada() {
 }
 
 validar_caminhos_legados() {
-    local par originais=0 backups=0
+    local par candidato originais=0 backups=0
+    # Backups de uma execução interrompida usam o PID daquela execução. Não
+    # os ignore só porque esta execução tem outro PID: um conjunto antigo pode
+    # representar uma migração incompleta. Só os nomes desta transação podem
+    # existir durante as fases abaixo; qualquer outro exige recuperação manual.
+    for candidato in \
+        "${LEGACY_UNIT_FILE}.aster-migration-backup-"* \
+        "${LEGACY_BIN_DAEMON}.aster-migration-backup-"* \
+        "${LEGACY_MANIFEST}.aster-migration-backup-"* \
+        "$LEGACY_PREFIX/.nitrofin-lib-migration-backup-"*; do
+        if [ ! -e "$candidato" ] && [ ! -L "$candidato" ]; then
+            continue
+        fi
+        case "$candidato" in
+            "$LEGACY_UNIT_BACKUP"|"$LEGACY_BIN_BACKUP"|"$LEGACY_MANIFEST_BACKUP"|"$LEGACY_LIB_BACKUP") ;;
+            *)
+                echo "Erro: backup de uma transação Nitrofin anterior encontrado ($candidato); recuperação manual necessária." >&2
+                return 1
+                ;;
+        esac
+    done
     for par in "$LEGACY_PREFIX" "$LEGACY_BINDIR" "$LEGACY_BIN_DAEMON" \
-               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE" \
+               "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_LIBDIR/nitrofin" "$LEGACY_UNIT_FILE" \
                "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
         if ! rejeitar_cadeia_symlink "instalação legada" "$par" 1; then
             return 1
         fi
     done
-    for par in "$LEGACY_UNIT_FILE" "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR"; do
+    for par in "$LEGACY_UNIT_FILE" "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR/nitrofin"; do
         if [ -e "$par" ] || [ -L "$par" ]; then
             originais=$((originais + 1))
         fi
@@ -395,19 +415,39 @@ validar_caminhos_legados() {
     if [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; then
         return 0
     fi
-    if { [ "$originais" -ne 0 ] && [ "$originais" -ne 4 ]; } || \
-       { [ "$backups" -ne 0 ] && [ "$backups" -ne 4 ]; } || \
-       { [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; }; then
+    # Estados transitórios permitidos pela ordem de movimentação são:
+    # conjunto original completo; unit isolada no backup; conjunto completo
+    # isolado. Outros subconjuntos significam falha parcial e são recusados.
+    if ! { { [ "$originais" -eq 4 ] && [ "$backups" -eq 0 ]; } || \
+           { [ "$originais" -eq 3 ] && [ "$backups" -eq 1 ] && \
+             [ ! -e "$LEGACY_UNIT_FILE" ] && [ -e "$LEGACY_UNIT_BACKUP" ] && \
+             [ ! -e "$LEGACY_BIN_BACKUP" ] && [ ! -e "$LEGACY_MANIFEST_BACKUP" ] && [ ! -e "$LEGACY_LIB_BACKUP" ]; } || \
+           { [ "$originais" -eq 0 ] && [ "$backups" -eq 4 ]; }; }; then
         echo "Erro: instalação/backup Nitrofin está parcial; recuperação não é segura." >&2
         return 1
     fi
-    if [ -d "$LEGACY_LIBDIR" ]; then
-        validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1 || return 1
+    if [ -d "$LEGACY_LIBDIR/nitrofin" ]; then
+        validar_arvore_sem_symlinks "$LEGACY_LIBDIR/nitrofin" "bibliotecas legadas" 1 || return 1
     fi
     if [ -d "$LEGACY_LIB_BACKUP" ]; then
         validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup de bibliotecas legadas" 1 || return 1
     fi
     return 0
+}
+
+recusar_backups_legados_preexistentes() {
+    local candidato encontrou=0
+    for candidato in \
+        "${LEGACY_UNIT_FILE}.aster-migration-backup-"* \
+        "${LEGACY_BIN_DAEMON}.aster-migration-backup-"* \
+        "${LEGACY_MANIFEST}.aster-migration-backup-"* \
+        "$LEGACY_PREFIX/.nitrofin-lib-migration-backup-"*; do
+        if [ -e "$candidato" ] || [ -L "$candidato" ]; then
+            echo "Erro: backup Nitrofin de transação anterior encontrado ($candidato); recuperação manual necessária." >&2
+            encontrou=1
+        fi
+    done
+    [ "$encontrou" -eq 0 ]
 }
 
 restaurar_estado_legado() {
@@ -931,6 +971,13 @@ fi
 
 if ! validar_caminhos_instalacao || ! validar_instalacao_aster_existente; then
     echo "Erro: validação prévia falhou; nenhuma instalação foi substituída." >&2
+    exit 1
+fi
+
+# O PID pode ser reutilizado depois de uma interrupção. Recuse qualquer
+# backup de uma execução anterior antes de preparar, mover ou apagar arquivos.
+if ! recusar_backups_legados_preexistentes; then
+    echo "Erro: migração Nitrofin anterior incompleta; nenhuma alteração foi iniciada." >&2
     exit 1
 fi
 
