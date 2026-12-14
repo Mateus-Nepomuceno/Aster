@@ -14,6 +14,7 @@ from nitrofin.controle_contrato import (
     CURVAS_PADRAO,
     ROTULOS_MODO_CONTROLE,
     ROTULOS_PRESET_CURVA,
+    AcessoNegadoControle,
     ProtocoloClienteControle,
 )
 from nitrofin.ui.modelo import (
@@ -73,16 +74,23 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         provedor: ProvedorLeitura,
         intervalo_segundos: int = 2,
         cliente_controle: ProtocoloClienteControle | None = None,
+        iniciar_servico_ao_abrir: bool = False,
     ) -> None:
         super().__init__(application=application)
         self.provedor = provedor
         self.cliente_controle = cliente_controle
+        self.iniciar_servico_ao_abrir = bool(iniciar_servico_ao_abrir)
         self.intervalo_segundos = max(0, int(intervalo_segundos))
         self.estado_atual: EstadoPainel | None = None
         self.estado_controle_atual: EstadoControleUI = construir_estado_controle_sem_servico()
         self._sincronizando_controles = False
         self._painel_modo_visivel: str = "auto"
         self._timer_id: int | None = None
+        self._timer_socket_id: int | None = None
+        self._inicio_servico_pendente = False
+        self._encerrando = False
+        self._cancelamento_inicio_servico = None
+        self._limite_espera_socket_us: int | None = None
         self._linhas_sensores: list[Adw.ActionRow] = []
         self._linhas_ventoinhas: list[Adw.ActionRow] = []
         self._linhas_avisos: list[Adw.ActionRow] = []
@@ -108,6 +116,8 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         self.botoes_curva: dict[str, Gtk.ToggleButton] = {}
         self.linha_evento_controle: Adw.ActionRow | None = None
         self.linha_controle_inativo: Adw.ActionRow | None = None
+        self.botao_tentar_iniciar: Gtk.Button | None = None
+        self.spinner_inicio_servico: Gtk.Spinner | None = None
 
         self.set_title("Nitrofin")
         self.set_default_size(680, 780)
@@ -320,10 +330,25 @@ class JanelaNitrofin(Adw.ApplicationWindow):
     def _construir_secao_controle(self) -> None:
         if self.cliente_controle is None:
             self.linha_controle_inativo = _criar_linha_informativa(
-                "Serviço nitrofind inativo",
-                "Operando sem privilégios em modo somente leitura. "
-                "Nenhuma alteração de ventoinhas está habilitada.",
+                (
+                    "Serviço nitrofind aguardando inicialização"
+                    if self.iniciar_servico_ao_abrir
+                    else "Serviço nitrofind inativo"
+                ),
+                (
+                    "O controle será habilitado após a autorização do sistema e a confirmação do serviço."
+                    if self.iniciar_servico_ao_abrir
+                    else "Operando em modo somente leitura. Nenhuma alteração de ventoinhas está habilitada."
+                ),
             )
+            self.spinner_inicio_servico = Gtk.Spinner()
+            self.spinner_inicio_servico.set_visible(False)
+            self.linha_controle_inativo.add_suffix(self.spinner_inicio_servico)
+            self.botao_tentar_iniciar = Gtk.Button(label="Tentar novamente")
+            self.botao_tentar_iniciar.set_visible(False)
+            self.botao_tentar_iniciar.set_sensitive(self.iniciar_servico_ao_abrir)
+            self.botao_tentar_iniciar.connect("clicked", lambda *_: self._solicitar_inicio_servico())
+            self.linha_controle_inativo.add_suffix(self.botao_tentar_iniciar)
             self.grupo_controle.add(self.linha_controle_inativo)
             return
 
@@ -547,6 +572,147 @@ class JanelaNitrofin(Adw.ApplicationWindow):
 
         caixa.append(textos)
         return caixa, lbl_corpo
+
+    def iniciar_controle_ao_abrir(self) -> None:
+        """Solicita uma única inicialização interativa ao abrir a janela normal."""
+        self._solicitar_inicio_servico()
+
+    def _solicitar_inicio_servico(self) -> None:
+        if (
+            not self.iniciar_servico_ao_abrir
+            or self._encerrando
+            or self.cliente_controle is not None
+            or self._inicio_servico_pendente
+        ):
+            return
+        try:
+            from nitrofin.controle import ClienteControleSocket
+
+            cliente_existente = ClienteControleSocket(timeout=0.25)
+            if cliente_existente.disponivel():
+                try:
+                    estado_existente = cliente_existente.obter_status()
+                except AcessoNegadoControle:
+                    self._ativar_cliente_controle(cliente_existente)
+                    return
+                else:
+                    if estado_existente.servico_ativo:
+                        self._ativar_cliente_controle(cliente_existente)
+                        return
+        except Exception:
+            pass
+
+        self._inicio_servico_pendente = True
+        if self.linha_controle_inativo is not None:
+            self.linha_controle_inativo.set_title("Aguardando autorização do sistema")
+            self.linha_controle_inativo.set_subtitle(
+                "O Nitrofin solicitará permissão para iniciar o serviço de ventoinhas. "
+                "O serviço não será habilitado no boot."
+            )
+        if self.botao_tentar_iniciar is not None:
+            self.botao_tentar_iniciar.set_sensitive(False)
+            self.botao_tentar_iniciar.set_visible(False)
+        if self.spinner_inicio_servico is not None:
+            self.spinner_inicio_servico.set_visible(True)
+            self.spinner_inicio_servico.start()
+
+        try:
+            from nitrofin.ui.servico_systemd import solicitar_inicio_nitrofind
+
+            self._cancelamento_inicio_servico = solicitar_inicio_nitrofind(
+                self._ao_resultado_inicio_servico
+            )
+        except Exception:
+            self._falha_inicio_servico(
+                "Não foi possível solicitar a autorização do sistema. O painel continua somente leitura."
+            )
+
+    def _ao_resultado_inicio_servico(self, sucesso: bool, mensagem: str | None) -> None:
+        self._cancelamento_inicio_servico = None
+        if self._encerrando:
+            return
+        if not sucesso:
+            self._falha_inicio_servico(mensagem or "Não foi possível iniciar o serviço nitrofind.")
+            return
+        self._limite_espera_socket_us = GLib.get_monotonic_time() + 15_000_000
+        self._timer_socket_id = GLib.timeout_add(300, self._verificar_socket_servico)
+
+    def _verificar_socket_servico(self) -> bool:
+        """Aguarda o socket e um status ativo após a conclusão do job do systemd."""
+        try:
+            from nitrofin.controle import ClienteControleSocket
+
+            cliente = ClienteControleSocket(timeout=0.25)
+            if cliente.disponivel():
+                try:
+                    estado = cliente.obter_status()
+                except AcessoNegadoControle:
+                    # Inclui permissão do socket: o próximo passo exibirá o erro
+                    # de acesso no painel sem habilitar controles.
+                    self._timer_socket_id = None
+                    self._limite_espera_socket_us = None
+                    self._ativar_cliente_controle(cliente)
+                    return False
+                except Exception:
+                    # A confirmação ainda não chegou; mantém o estado pendente.
+                    pass
+                else:
+                    if estado.servico_ativo:
+                        self._timer_socket_id = None
+                        self._limite_espera_socket_us = None
+                        self._ativar_cliente_controle(cliente)
+                        return False
+        except Exception:
+            pass
+
+        limite = self._limite_espera_socket_us
+        if limite is not None and GLib.get_monotonic_time() >= limite:
+            self._timer_socket_id = None
+            self._limite_espera_socket_us = None
+            self._falha_inicio_servico(
+                "O systemd iniciou a solicitação, mas o socket do serviço não respondeu. "
+                "O painel continua somente leitura."
+            )
+            return False
+        return True
+
+    def _ativar_cliente_controle(self, cliente: ProtocoloClienteControle) -> None:
+        self._cancelar_espera_socket()
+        self._inicio_servico_pendente = False
+        if self.spinner_inicio_servico is not None:
+            self.spinner_inicio_servico.stop()
+        if self.linha_controle_inativo is not None:
+            self.grupo_controle.remove(self.linha_controle_inativo)
+            self.linha_controle_inativo = None
+        self.botao_tentar_iniciar = None
+        self.spinner_inicio_servico = None
+        self.cliente_controle = cliente
+        self.grupo_controle.set_description(
+            "Controle enviado pelo serviço nitrofind com piso térmico de segurança"
+        )
+        self._construir_secao_controle()
+        self.atualizar_status_controle()
+
+    def _falha_inicio_servico(self, mensagem: str) -> None:
+        if self._encerrando:
+            return
+        self._cancelar_espera_socket()
+        self._inicio_servico_pendente = False
+        if self.spinner_inicio_servico is not None:
+            self.spinner_inicio_servico.stop()
+            self.spinner_inicio_servico.set_visible(False)
+        if self.linha_controle_inativo is not None:
+            self.linha_controle_inativo.set_title("Serviço nitrofind indisponível")
+            self.linha_controle_inativo.set_subtitle(mensagem)
+        if self.botao_tentar_iniciar is not None:
+            self.botao_tentar_iniciar.set_sensitive(True)
+            self.botao_tentar_iniciar.set_visible(True)
+
+    def _cancelar_espera_socket(self) -> None:
+        if self._timer_socket_id is not None:
+            GLib.source_remove(self._timer_socket_id)
+            self._timer_socket_id = None
+        self._limite_espera_socket_us = None
 
     def atualizar_agora(self) -> EstadoPainel:
         """Coleta um novo snapshot do provedor e atualiza telemetria e controle."""
@@ -996,11 +1162,24 @@ class JanelaNitrofin(Adw.ApplicationWindow):
             self._timer_id = None
 
     def _ao_fechar(self, *_args) -> bool:
+        self._encerrando = True
+        if self._cancelamento_inicio_servico is not None:
+            self._cancelamento_inicio_servico.cancel()
+            self._cancelamento_inicio_servico = None
         self._cancelar_temporizador()
+        self._cancelar_espera_socket()
         return False
 
     def _ao_destruir(self, *_args) -> None:
+        self._encerrando = True
+        if self._cancelamento_inicio_servico is not None:
+            self._cancelamento_inicio_servico.cancel()
+            self._cancelamento_inicio_servico = None
         self._cancelar_temporizador()
+        self._cancelar_espera_socket()
+        aplicacao = self.get_application()
+        if getattr(aplicacao, "janela", None) is self:
+            aplicacao.janela = None
 
     def _abrir_sobre(self) -> None:
         if hasattr(Adw, "AboutDialog"):

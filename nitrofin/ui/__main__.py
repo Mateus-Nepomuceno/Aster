@@ -117,9 +117,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if aviso_fallback:
         print(aviso_fallback, file=sys.stderr)
 
-    cliente_controle, aviso_controle = resolver_cliente_controle(args.simulado_controle)
-    if aviso_controle:
-        print(aviso_controle, file=sys.stderr)
+    if args.simulado_controle is not None:
+        cliente_controle, aviso_controle = resolver_cliente_controle(args.simulado_controle)
+        if aviso_controle:
+            print(aviso_controle, file=sys.stderr)
+    else:
+        # O modo real resolve e inicia o serviço depois de apresentar a janela,
+        # para não atrasar a interface com uma conexão síncrona ao socket.
+        cliente_controle = None
 
     from nitrofin.ui.app import AplicacaoNitrofin
 
@@ -127,6 +132,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         provedor=provedor,
         intervalo_segundos=args.intervalo,
         cliente_controle=cliente_controle,
+        iniciar_servico_ao_abrir=(
+            args.simulado is None and args.simulado_controle is None
+        ),
     )
     return int(app.run([]))
 

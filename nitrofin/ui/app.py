@@ -42,6 +42,7 @@ class AplicacaoNitrofin(Adw.Application):
         intervalo_segundos: int = 2,
         application_id: str = APP_ID,
         cliente_controle: ProtocoloClienteControle | None = None,
+        iniciar_servico_ao_abrir: bool = False,
     ) -> None:
         super().__init__(
             application_id=application_id,
@@ -50,6 +51,7 @@ class AplicacaoNitrofin(Adw.Application):
         self.provedor = provedor
         self.intervalo_segundos = intervalo_segundos
         self.cliente_controle = cliente_controle
+        self.iniciar_servico_ao_abrir = bool(iniciar_servico_ao_abrir)
         self.janela: JanelaNitrofin | None = None
         self._css_provider: Gtk.CssProvider | None = None
 
@@ -64,11 +66,15 @@ class AplicacaoNitrofin(Adw.Application):
         self._css_provider = carregar_css_padrao()
 
     def do_activate(self) -> None:
-        if self.janela is None:
+        janela_criada = self.janela is None or self.janela._encerrando
+        if janela_criada:
             self.janela = JanelaNitrofin(
                 application=self,
                 provedor=self.provedor,
                 intervalo_segundos=self.intervalo_segundos,
                 cliente_controle=self.cliente_controle,
+                iniciar_servico_ao_abrir=self.iniciar_servico_ao_abrir,
             )
         self.janela.present()
+        if janela_criada and self.iniciar_servico_ao_abrir and self.cliente_controle is None:
+            self.janela.iniciar_controle_ao_abrir()

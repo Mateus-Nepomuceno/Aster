@@ -19,6 +19,12 @@ python3 -B -m nitrofin.ui --simulado gpu_suspensa
 python3 -B diagnostico/nitrofin.py
 ```
 
+### Serviço de controle de ventoinhas (versão de desenvolvimento)
+
+Na execução normal da interface, se o serviço `nitrofind` não estiver ativo, o painel solicita ao systemd sua inicialização e o Polkit pode pedir autenticação. A UI só habilita os controles depois de confirmar o socket e o status do serviço. Se a autorização for negada, o serviço não estiver instalado ou não responder, o painel permanece somente leitura e permite tentar novamente. Os modos simulados não iniciam o serviço real.
+
+Essa inicialização não habilita o serviço no boot. Ao iniciar, o daemon solicita o modo automático do firmware como estado seguro inicial. Fechar a janela não para o serviço; ele permanece ativo até ser parado pelo usuário ou pelo sistema. Portanto, se um modo manual estiver aplicado, ele permanece sob controle do daemon mesmo com a janela fechada. O botão **Restaurar automático** devolve o controle ao firmware; parar o serviço com `sudo systemctl stop nitrofind.service` também executa a restauração configurada pela unit.
+
 ## Rodar a suíte de testes
 
 ```bash
