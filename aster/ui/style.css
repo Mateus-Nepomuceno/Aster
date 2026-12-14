@@ -1,121 +1,59 @@
-/* Aster: acento violeta do design aprovado sobre as superfícies do GNOME. */
+/* Aster • GTK/libadwaita — superfícies opacas e cores adaptadas ao tema. */
 
-.aster-hero {
-  padding: 1.35em 1.5em;
-  border-radius: 1.1em;
-  background-color: #5036bd;
-  color: #f4f5f8;
-}
-
-/* Interface Aster: marca violeta e superfícies opacas, adaptadas ao tema GNOME. */
 .aster-window {
   font-family: "Manrope", sans-serif;
 }
 
 headerbar.aster-headerbar {
-  background-color: #5036bd;
-  color: #f4f5f8;
-  box-shadow: none;
+  background-color: @headerbar_bg_color;
 }
 
-headerbar.aster-headerbar windowtitle,
-headerbar.aster-headerbar windowtitle label {
-  color: #f4f5f8;
-  font-family: "Space Grotesk", sans-serif;
-}
-
-headerbar.aster-headerbar button,
-headerbar.aster-headerbar dropdown,
-headerbar.aster-headerbar dropdown button {
-  color: #f4f5f8;
-  background-color: alpha(#17122f, 0.24);
-  border-color: alpha(#ffffff, 0.30);
-}
-
-headerbar.aster-headerbar button:hover,
-headerbar.aster-headerbar dropdown button:hover {
-  background-color: alpha(#ffffff, 0.16);
-}
-
-.aster-dashboard-grid {
-  min-width: 0;
-}
-
-.aster-dashboard-primary,
-.aster-dashboard-secondary {
-  min-width: 0;
-}
-
-.aster-temperature-panel {
-  padding: 0.7em;
-  border: 1px solid alpha(currentColor, 0.13);
-  border-radius: 1.15em;
-  background-color: @card_bg_color;
-}
-
-.aster-temperature-art {
-  opacity: 0.16;
-}
-
-.aster-metric-card {
-  min-width: 0;
-  padding: 0.6em;
-  border: 1px solid alpha(currentColor, 0.12);
-  border-radius: 1em;
-  background-color: @card_bg_color;
-}
-
-.aster-gauge-reading {
-  font-size: 1.35em;
-}
-
-.aster-theme-selector,
-.aster-theme-selector button {
-  color: #f4f5f8;
-  background-color: alpha(#17122f, 0.24);
-  border-color: alpha(#ffffff, 0.30);
-}
-
-.aster-legend-cpu {
-  color: #baa6ff;
-}
-
-.aster-legend-system {
-  color: #61e3c4;
-}
-
-.aster-history-summary,
-.aster-metric-value,
-.aster-slider-value {
-  font-family: "Manrope", sans-serif;
-}
-
+windowtitle,
+windowtitle label,
+preferencesgroup > label.title,
+.aster-banner-title,
 .aster-metric-title,
-.aster-callout-title,
-preferencesgroup > label.title {
+.aster-callout-title {
   font-family: "Space Grotesk", sans-serif;
 }
 
-
-.aster-hero-title {
-  color: #f4f5f8;
-  font-family: "Space Grotesk", sans-serif;
-  font-size: 1.75em;
+.aster-banner-title {
+  color: #f5f6ff;
+  font-size: 1.25em;
   font-weight: 700;
 }
 
-.aster-hero-description {
-  color: #eeebfa;
-}
-
-.aster-temperature-panel {
-  padding: 0.55em;
-  border-radius: 1em;
+.aster-brand-banner {
+  padding: 1em 1.2em;
+  border: 1px solid alpha(#ffffff, 0.20);
+  border-radius: 1.1em;
   background-color: #5036bd;
+  color: #f5f6ff;
 }
 
-.aster-temperature-art {
-  opacity: 0.12;
+.aster-brand-content {
+  min-width: 0;
+}
+
+.aster-theme-selector {
+  padding: 3px;
+  border: 1px solid alpha(#ffffff, 0.30);
+  border-radius: 0.8em;
+  background-color: alpha(#201746, 0.40);
+}
+
+.aster-theme-selector togglebutton {
+  min-width: 2.2em;
+  min-height: 2.2em;
+  padding: 0.25em;
+  color: #f5f6ff;
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.aster-theme-selector togglebutton:checked {
+  color: #f5f6ff;
+  background-color: #382780;
 }
 
 .aster-status-bar {
@@ -125,10 +63,10 @@ preferencesgroup > label.title {
 
 .aster-pill {
   padding: 0.3em 0.75em;
+  border: 1px solid alpha(currentColor, 0.22);
   border-radius: 999px;
   font-size: 0.85em;
   font-weight: 600;
-  border: 1px solid alpha(currentColor, 0.22);
 }
 
 .aster-pill-real {
@@ -167,27 +105,57 @@ preferencesgroup > label.title {
   border-color: alpha(@error_color, 0.42);
 }
 
-.aster-metric-card {
-  padding: 0.8em;
-  border: 1px solid alpha(currentColor, 0.14);
-  border-radius: 1em;
+.aster-dashboard-grid,
+.aster-dashboard-primary,
+.aster-dashboard-secondary {
+  min-width: 0;
+}
+
+.aster-dashboard-card {
+  padding: 1em;
+  border: 1px solid alpha(currentColor, 0.13);
+  border-radius: 1.1em;
   background-color: @card_bg_color;
 }
 
+.aster-temperature-panel {
+  padding: 0.65em;
+  border: 1px solid #715dc9;
+  border-radius: 1.15em;
+  background-color: #5036bd;
+  color: #ffffff;
+}
+
+.aster-temperature-art {
+  opacity: 0.12;
+}
+
+.aster-temperature-panel .dim-label {
+  color: #eeebfa;
+}
+
+.aster-metric-card {
+  min-width: 0;
+  padding: 0.4em;
+  border: none;
+  border-radius: 0.8em;
+  background-color: transparent;
+}
+
 .aster-metric-title {
-  font-family: "Space Grotesk", sans-serif;
   font-weight: 600;
 }
 
-.aster-gauge {
-  color: @accent_color;
+.aster-metric-value,
+.aster-slider-value,
+.aster-history-summary {
+  font-family: "Manrope", sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 .aster-metric-value {
-  font-family: "Manrope", sans-serif;
   font-size: 1.15em;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .aster-metric-muted {
@@ -204,10 +172,37 @@ preferencesgroup > label.title {
   color: @error_color;
 }
 
+.aster-gauge-reading {
+  font-size: 1.35em;
+  font-weight: 700;
+}
+
+.aster-fan-card {
+  padding: 0.85em 1em;
+  border: 1px solid alpha(currentColor, 0.14);
+  border-radius: 1.1em;
+  background-color: @card_bg_color;
+}
+
+.aster-fan-card preferencesgroup {
+  background-color: transparent;
+}
+
+.aster-fan-card .aster-control-panel {
+  padding: 0.5em 0 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.aster-fan-rotor {
+  color: @accent_color;
+}
+
 .aster-callout {
   padding: 0.8em 0.9em;
-  border-radius: 0.85em;
   border: 1px solid alpha(currentColor, 0.22);
+  border-radius: 0.85em;
 }
 
 .aster-callout-warning {
@@ -220,40 +215,44 @@ preferencesgroup > label.title {
   border-color: alpha(@error_color, 0.42);
 }
 
-.aster-callout-title {
-  font-weight: 700;
-}
-
 .aster-control-panel {
   padding: 0.9em;
+  border: 1px solid alpha(currentColor, 0.14);
   border-radius: 1em;
   background-color: @card_bg_color;
-  border: 1px solid alpha(currentColor, 0.14);
 }
 
 .aster-slider-value {
   min-width: 3em;
-  font-family: "Manrope", sans-serif;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 .aster-control-actions {
   margin-top: 0.4em;
 }
 
-.aster-history-summary {
-  font-variant-numeric: tabular-nums;
-}
-
 .aster-legend-cpu {
-  color: @accent_color;
   font-weight: 600;
 }
 
 .aster-legend-system {
-  color: @success_color;
   font-weight: 600;
+}
+
+.aster-window.aster-chart-light .aster-legend-cpu {
+  color: #5036bd;
+}
+
+.aster-window.aster-chart-light .aster-legend-system {
+  color: #705591;
+}
+
+.aster-window:not(.aster-chart-light) .aster-legend-cpu {
+  color: #c3b6ff;
+}
+
+.aster-window:not(.aster-chart-light) .aster-legend-system {
+  color: #e4dbff;
 }
 
 .aster-flow-button {
@@ -262,7 +261,8 @@ preferencesgroup > label.title {
 
 button:focus-visible,
 scale:focus-visible slider,
-dropdown:focus-visible {
+dropdown:focus-visible,
+togglebutton:focus-visible {
   outline: 2px solid @accent_color;
   outline-offset: 2px;
 }
