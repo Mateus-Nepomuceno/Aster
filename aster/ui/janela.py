@@ -29,6 +29,7 @@ from aster.ui.modelo import (
     EstadoPainel,
     ItemSensorUI,
     ItemVentoinhaUI,
+    ROTULOS_MODO_VENTOINHA,
     construir_estado_painel,
     marcar_erro_coleta,
     telemetria_termica_valida,
@@ -323,6 +324,7 @@ class JanelaAster(Adw.ApplicationWindow):
             item.add_css_class("aster-profile")
             faixa.append(item)
             self.indicadores_perfil[nome] = item
+        faixa.set_margin_bottom(6)
         conteudo.append(faixa)
 
         # Faixa de badges de estado (origem, modo e horário)
@@ -1945,7 +1947,13 @@ class JanelaAster(Adw.ApplicationWindow):
             item = leituras.get(chave)
             nome = f"Ventoinha {chave.upper()}"
             linha.set_title(chave.upper())
-            linha.set_subtitle(item.detalhe if item else "Canal não reportado")
+            detalhe = item.detalhe if item else "Canal não reportado"
+            automatico = (
+                item and item.disponivel and not item.parada_valida
+                and item.modo_texto == ROTULOS_MODO_VENTOINHA["auto"]
+            )
+            linha.set_subtitle("" if automatico else detalhe)
+            linha.set_tooltip_text(detalhe)
             linha.update_property(
                 [Gtk.AccessibleProperty.LABEL],
                 [item.rotulo_acessivel if item else f"{nome}: rotação indisponível"],
@@ -1968,18 +1976,23 @@ class JanelaAster(Adw.ApplicationWindow):
             else (0.31, 0.21, 0.74, 1.0)
         )
         contexto.set_source_rgba(*cor)
-        for indice in range(7):
-            contexto.save()
-            contexto.translate(cx, cy)
-            contexto.rotate(math.tau * indice / 7)
-            contexto.move_to(-2.5, -3)
-            contexto.curve_to(-8, -8, -7, -13, -2, -14)
-            contexto.curve_to(3, -14, 5, -8, 3, -3)
+        # Rotor do HTML Aster, viewBox 100 × 100 e nove pás de 40°.
+        contexto.save()
+        contexto.translate(cx, cy)
+        escala = min(largura, altura) / 100
+        contexto.scale(escala, escala)
+        for _ in range(9):
+            contexto.move_to(-6, -14)
+            # Curvas quadráticas do SVG convertidas para Bézier cúbicas.
+            contexto.curve_to(-16, -70 / 3, -16, -101 / 3, -6, -45)
+            contexto.curve_to(2, -47, 10, -46, 18, -42)
+            contexto.curve_to(16 / 3, -112 / 3, 2 / 3, -85 / 3, 4, -15)
             contexto.close_path()
             contexto.fill()
-            contexto.restore()
-        contexto.arc(cx, cy, 3, 0, math.tau)
+            contexto.rotate(math.tau / 9)
+        contexto.arc(0, 0, 11, 0, math.tau)
         contexto.fill()
+        contexto.restore()
 
     def _atualizar_avisos(self, avisos: tuple[str, ...]) -> None:
         for linha in self._linhas_avisos:

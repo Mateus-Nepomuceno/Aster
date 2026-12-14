@@ -18,7 +18,7 @@ preferencesgroup > label.title,
 
 .aster-brand-banner {
   background-image: url("assets/fundo-0.svg");
-  background-size: 570px 144px;
+  background-size: contain;
   padding: 2.25em 1.8em;
   border: 1px solid alpha(#ffffff, 0.20);
   border-radius: 1.1em;
@@ -125,7 +125,7 @@ preferencesgroup > label.title,
     radial-gradient(ellipse 16% 35% at 81% 55%, #5036bd 12%, alpha(#5036bd, 0)),
     url("assets/temperaturas.svg");
   background-size: 100% 100%;
-  padding: 1.05em 1.4em;
+  padding: 0.85em 1.5em;
   border: 1px solid #715dc9;
   border-radius: 1.15em;
   background-color: #5036bd;
@@ -289,7 +289,7 @@ togglebutton:focus-visible {
   border: 1px solid transparent;
   font-weight: 600;
   border-radius: 0.75em;
-  color: alpha(@card_fg_color, 0.77);
+  color: @card_fg_color;
 }
 
 .aster-profile.active-profile {
@@ -335,7 +335,7 @@ togglebutton:focus-visible {
 .aster-dashboard-card > box > box > box > label.h4,
 .aster-fan-card preferencesgroup > box > box > box > label.h4 {
   font-family: "Space Grotesk", sans-serif;
-  font-size: 1.25em;
+  font-size: 1.3em;
 }
 .aster-window:not(.aster-chart-light) {
   background-color: #19191c;
@@ -343,7 +343,7 @@ togglebutton:focus-visible {
 .aster-window:not(.aster-chart-light) .aster-profiles,
 .aster-window:not(.aster-chart-light) .aster-fan-card,
 .aster-window:not(.aster-chart-light) .aster-dashboard-card {
-  background-color: #252430;
+  background-color: #211f2c;
   border-color: #3c394b;
 }
 
