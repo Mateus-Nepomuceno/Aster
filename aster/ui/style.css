@@ -263,3 +263,28 @@ togglebutton:focus-visible {
   outline: 2px solid @accent_color;
   outline-offset: 2px;
 }
+
+.aster-profiles {
+  padding: 5px;
+  border-radius: 1em;
+  border: 1px solid alpha(currentColor, 0.14);
+  background-color: @card_bg_color;
+}
+
+.aster-profiles > flowboxchild {
+  padding: 0;
+  opacity: 1;
+  color: @card_fg_color;
+}
+
+.aster-profile {
+  padding: 0.8em 0.5em;
+  font-weight: 600;
+  border-radius: 0.75em;
+  color: alpha(@card_fg_color, 0.77);
+}
+
+.aster-profile.active-profile {
+  color: white;
+  background-color: #5939c9;
+}

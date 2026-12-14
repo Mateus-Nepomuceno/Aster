@@ -17,7 +17,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from aster import __version__
-from aster.contrato import ProvedorLeitura
+from aster.contrato import ProvedorLeitura, rotulo_perfil_termico
 from aster.controle_contrato import (
     CURVAS_PADRAO,
     ROTULOS_MODO_CONTROLE,
@@ -140,7 +140,7 @@ class JanelaAster(Adw.ApplicationWindow):
         self.caixa_erro_controle: Gtk.Box | None = None
         self.rotulo_erro_controle: Gtk.Label | None = None
         self.botoes_modo: dict[str, Gtk.CheckButton] = {}
-        self.painel_manual: Gtk.Box | None = None
+        self.painel_manual: Gtk.FlowBoxChild | None = None
         self.slider_cpu: Gtk.Scale | None = None
         self.slider_gpu: Gtk.Scale | None = None
         self.label_cpu_pct: Gtk.Label | None = None
@@ -295,6 +295,24 @@ class JanelaAster(Adw.ApplicationWindow):
 
         conteudo.append(self.banner_marca)
 
+        # Indicadores sem ações. Usar os mesmos nomes do resumo Acer.
+        faixa = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+            min_children_per_line=1, max_children_per_line=5,
+            column_spacing=4, row_spacing=4,
+        )
+        faixa.add_css_class("aster-profiles")
+        faixa.update_property([Gtk.AccessibleProperty.LABEL], ["Perfil térmico Acer · Somente leitura"])
+        self.indicadores_perfil = {}
+        for chave in ("low-power", "quiet", "balanced", "balanced-performance", "performance"):
+            nome = rotulo_perfil_termico(chave)
+            indicador = Gtk.Label(label=nome, wrap=True)
+            indicador.add_css_class("aster-profile")
+            item = Gtk.FlowBoxChild(child=indicador, focusable=False, sensitive=False)
+            faixa.append(item)
+            self.indicadores_perfil[nome] = indicador
+        conteudo.append(faixa)
+
         # Faixa de badges de estado (origem, modo e horário)
         if hasattr(Adw, "WrapBox"):
             faixa_badges = Adw.WrapBox()
@@ -448,15 +466,7 @@ class JanelaAster(Adw.ApplicationWindow):
             self.grupo_ventoinhas.add(canal)
         conteudo.append(self.grupo_ventoinhas)
 
-        # Grupo: Controle de ventoinhas (Ciclo 2 — via ProtocoloClienteControle)
-        self.grupo_controle = Adw.PreferencesGroup(
-            title="Controle de ventoinhas",
-            description=(
-                "Ajustes enviados exclusivamente pelo serviço asterd com piso térmico de segurança"
-                if self.cliente_controle is not None
-                else "Serviço asterd inativo — painel operando somente em modo de monitoramento"
-            ),
-        )
+        self.grupo_controle = Adw.PreferencesGroup()
         self._construir_secao_controle()
         conteudo.append(self.grupo_controle)
 
@@ -660,21 +670,15 @@ class JanelaAster(Adw.ApplicationWindow):
         painel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         painel.add_css_class("aster-control-panel")
 
-        # Cabeçalho do controle: badges de origem/status + botão Restaurar automático
-        topo = Gtk.FlowBox()
-        topo.set_selection_mode(Gtk.SelectionMode.NONE)
-        topo.set_max_children_per_line(2)
-        topo.set_min_children_per_line(1)
-        topo.set_row_spacing(8)
-        topo.set_column_spacing(8)
-
-        badges_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        badges_box.set_hexpand(True)
+        topo = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
+            max_children_per_line=2, row_spacing=6, column_spacing=6,
+        )
         self.badge_origem_controle = _criar_badge("Controle", ("aster-pill-muted",))
         self.badge_status_controle = _criar_badge("Verificando serviço…", ("aster-pill-muted",))
-        badges_box.append(self.badge_origem_controle)
-        badges_box.append(self.badge_status_controle)
-        topo.append(badges_box)
+        topo.append(self.badge_origem_controle)
+        topo.append(self.badge_status_controle)
+        painel.append(topo)
 
         self.botao_restaurar_auto = Gtk.Button(label="Restaurar automático")
         self.botao_restaurar_auto.set_tooltip_text(
@@ -685,8 +689,6 @@ class JanelaAster(Adw.ApplicationWindow):
             ["Restaurar controle automático do firmware"],
         )
         self.botao_restaurar_auto.connect("clicked", lambda *_: self.restaurar_automatico())
-        topo.append(self.botao_restaurar_auto)
-        painel.append(topo)
 
         # Callouts específicos do controle (emergência, piso térmico e erro)
         self.caixa_emergencia, self.rotulo_emergencia = self._criar_callout(
@@ -745,7 +747,7 @@ class JanelaAster(Adw.ApplicationWindow):
 
 
         # Painel do modo Manual (sliders + botão explícito Aplicar velocidades)
-        self.painel_manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.painel_manual = Gtk.FlowBoxChild(focusable=False)
         self.painel_manual.set_visible(False)
 
         self.slider_cpu, self.label_cpu_pct = self._criar_linha_slider(
@@ -759,20 +761,14 @@ class JanelaAster(Adw.ApplicationWindow):
             self.canais["gpu"][0],
         )
 
-        acoes_manual = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        acoes_manual.add_css_class("aster-control-actions")
-        acoes_manual.set_halign(Gtk.Align.END)
-
-        self.botao_aplicar_manual = Gtk.Button(label="Aplicar velocidades")
+        self.botao_aplicar_manual = Gtk.Button(label="Aplicar")
         self.botao_aplicar_manual.add_css_class("suggested-action")
         self.botao_aplicar_manual.update_property(
             [Gtk.AccessibleProperty.LABEL],
             ["Aplicar velocidades manuais de CPU e GPU"],
         )
         self.botao_aplicar_manual.connect("clicked", lambda *_: self.aplicar_velocidades_manuais())
-        acoes_manual.append(self.botao_aplicar_manual)
-        self.painel_manual.append(acoes_manual)
-        painel.append(self.painel_manual)
+        self.painel_manual.set_child(self.botao_aplicar_manual)
 
         # Painel do modo Curva térmica (Silencioso, Equilibrado, Desempenho)
         self.painel_curva = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -817,6 +813,15 @@ class JanelaAster(Adw.ApplicationWindow):
             "Aguardando resposta do serviço asterd…",
         )
         self.grupo_controle.add(self.linha_evento_controle)
+
+        rodape = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
+            max_children_per_line=2, column_spacing=8, row_spacing=6,
+        )
+        rodape.add_css_class("aster-control-actions")
+        rodape.append(Gtk.FlowBoxChild(child=self.botao_restaurar_auto, focusable=False))
+        rodape.append(self.painel_manual)
+        self.grupo_controle.add(rodape)
 
     def _criar_linha_slider(
         self,
@@ -1146,9 +1151,6 @@ class JanelaAster(Adw.ApplicationWindow):
         self.botao_tentar_iniciar = None
         self.spinner_inicio_servico = None
         self.cliente_controle = cliente
-        self.grupo_controle.set_description(
-            "Comandos enviados por asterd somente após telemetria recente e confirmação do serviço."
-        )
         self._construir_secao_controle()
         if status is not None:
             self.aplicar_estado_controle(construir_estado_controle(status))
@@ -1541,6 +1543,20 @@ class JanelaAster(Adw.ApplicationWindow):
         else:
             self.caixa_conflito.set_visible(False)
 
+        for nome, indicador in self.indicadores_perfil.items():
+            ativo = (
+                perfis.acer_disponivel and not estado.eh_simulado
+                and not estado.desatualizado and nome == perfis.acer_ativo
+            )
+            indicador.set_label(f"✓ {nome}" if ativo else nome)
+            indicador.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [f"{nome}, ativo, somente leitura" if ativo else f"{nome}, sem ajuste disponível"],
+            )
+            if ativo:
+                indicador.add_css_class("active-profile")
+            else:
+                indicador.remove_css_class("active-profile")
         self.valor_perfil_acer.set_label(perfis.acer_ativo)
         if perfis.acer_disponivel:
             self.linha_perfil_acer.set_subtitle(
