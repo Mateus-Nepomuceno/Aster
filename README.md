@@ -1,6 +1,20 @@
+<div align="center">
+
+<img src="aster/ui/assets/aster.svg" width="112" alt="Ícone do Aster">
+
 # Aster
 
-Painel GNOME para acompanhar temperaturas, ventoinhas, perfis e bateria em Linux. A interface nativa usa GTK 4 e libadwaita; a telemetria permanece somente leitura.
+<strong>Painel GNOME para acompanhar temperaturas, ventoinhas, perfis e bateria em Linux.</strong><br>
+A interface nativa usa GTK 4 e libadwaita; a telemetria permanece somente leitura.
+
+![Sistema Linux](https://img.shields.io/badge/sistema-Linux-5036BD)
+![GTK 4 e libadwaita](https://img.shields.io/badge/interface-GTK%204%20%2B%20libadwaita-5036BD)
+![Hardware validado](https://img.shields.io/badge/validado-Acer%20AN515--58-5036BD)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-5036BD)](LICENSE)
+
+[Abrir o painel](#abrir-o-painel) | [Controle de ventoinhas](#controle-de-ventoinhas) | [Instalação e suporte](#instalação-e-suporte)
+
+</div>
 
 ## Abrir o painel
 
