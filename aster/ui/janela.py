@@ -155,7 +155,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self.seletor_tema: Gtk.DropDown | None = None
 
         self.set_title("Aster")
-        self.set_default_size(1120, 880)
+        self.add_css_class("aster-window")
+        self.set_default_size(1220, 900)
         self.set_size_request(320, 480)
 
         acao_atualizar = Gio.SimpleAction.new("atualizar", None)
@@ -178,11 +179,22 @@ class JanelaAster(Adw.ApplicationWindow):
         toolbar_view = Adw.ToolbarView()
 
         header = Adw.HeaderBar()
-        self.titulo_janela = Adw.WindowTitle(
-            title="Aster",
-            subtitle="Monitoramento térmico • Somente leitura",
+        header.add_css_class("aster-headerbar")
+        marca_titulo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        marca_titulo.set_valign(Gtk.Align.CENTER)
+        self.logo_aster = Gtk.Picture.new_for_filename(str(ASSETS_DIR / "horizontal-escuro.svg"))
+        self.logo_aster.set_content_fit(Gtk.ContentFit.CONTAIN)
+        self.logo_aster.set_size_request(112, 38)
+        self.logo_aster.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Aster, monitoramento térmico"]
         )
-        header.set_title_widget(self.titulo_janela)
+        marca_titulo.append(self.logo_aster)
+        self.titulo_janela = Adw.WindowTitle(
+            title="Monitoramento",
+            subtitle="Somente leitura • Controle automático do firmware",
+        )
+        marca_titulo.append(self.titulo_janela)
+        header.set_title_widget(marca_titulo)
 
         self.botao_atualizar = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         self.botao_atualizar.set_tooltip_text("Atualizar leituras agora (Ctrl+R ou F5)")
@@ -203,6 +215,7 @@ class JanelaAster(Adw.ApplicationWindow):
         header.pack_end(self.botao_sobre)
 
         self.seletor_tema = Gtk.DropDown.new_from_strings(("Sistema", "Claro", "Escuro"))
+        self.seletor_tema.add_css_class("aster-theme-selector")
         self.seletor_tema.set_selected(0)
         self.seletor_tema.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Tema do painel: Sistema, Claro ou Escuro"]
@@ -226,43 +239,14 @@ class JanelaAster(Adw.ApplicationWindow):
         scrolled.set_vexpand(True)
 
         clamp = Adw.Clamp()
-        clamp.set_maximum_size(820)
-        clamp.set_tightening_threshold(520)
+        clamp.set_maximum_size(1220)
+        clamp.set_tightening_threshold(940)
 
         conteudo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         conteudo.set_margin_top(18)
         conteudo.set_margin_bottom(24)
         conteudo.set_margin_start(16)
         conteudo.set_margin_end(16)
-
-        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-        hero.add_css_class("aster-hero")
-        hero.set_valign(Gtk.Align.CENTER)
-        self.logo_aster = Gtk.Image()
-        logo_path = ASSETS_DIR / "horizontal-escuro.svg"
-        if logo_path.is_file():
-            self.logo_aster.set_from_file(str(logo_path))
-        else:
-            self.logo_aster.set_from_icon_name("computer-symbolic")
-        self.logo_aster.set_pixel_size(150)
-        self.logo_aster.set_valign(Gtk.Align.CENTER)
-        self.logo_aster.update_property(
-            [Gtk.AccessibleProperty.LABEL], ["Aster, monitoramento térmico"]
-        )
-        hero.append(self.logo_aster)
-        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        intro.set_hexpand(True)
-        titulo_hero = Gtk.Label(label="Monitoramento")
-        titulo_hero.set_xalign(0.0)
-        titulo_hero.add_css_class("aster-hero-title")
-        intro.append(titulo_hero)
-        legenda_hero = Gtk.Label(label="Temperaturas, ventoinhas e estado do notebook")
-        legenda_hero.set_xalign(0.0)
-        legenda_hero.set_wrap(True)
-        legenda_hero.add_css_class("aster-hero-description")
-        intro.append(legenda_hero)
-        hero.append(intro)
-        conteudo.append(hero)
 
         # Faixa de badges de estado (origem, modo e horário)
         if hasattr(Adw, "WrapBox"):
@@ -365,7 +349,7 @@ class JanelaAster(Adw.ApplicationWindow):
             legenda.append(item_legenda)
         self.grupo_historico.add(legenda)
         self.area_historico = Gtk.DrawingArea()
-        self.area_historico.set_content_width(520)
+        self.area_historico.set_content_width(360)
         self.area_historico.set_content_height(180)
         self.area_historico.set_hexpand(True)
         self.area_historico.set_draw_func(self._desenhar_historico)
@@ -495,6 +479,55 @@ class JanelaAster(Adw.ApplicationWindow):
         detalhes_box.append(self.grupo_opcionais)
         detalhes_box.append(self.grupo_equipamento)
         detalhes.set_child(detalhes_box)
+        conteudo.append(detalhes)
+
+        # A grade conserva a ordem visual do design e muda para uma coluna no breakpoint GNOME.
+        for grupo in (
+            self.grupo_sensores,
+            self.grupo_historico,
+            self.grupo_ventoinhas,
+            self.grupo_controle,
+            self.grupo_perfis,
+            detalhes,
+        ):
+            conteudo.remove(grupo)
+
+        colunas = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        colunas.add_css_class("aster-dashboard-grid")
+        coluna_principal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        coluna_principal.add_css_class("aster-dashboard-primary")
+        coluna_principal.set_hexpand(True)
+        coluna_secundaria = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        coluna_secundaria.add_css_class("aster-dashboard-secondary")
+        coluna_secundaria.set_size_request(430, -1)
+        coluna_secundaria.set_hexpand(False)
+        for grupo in (self.grupo_sensores, self.grupo_ventoinhas, self.grupo_controle):
+            coluna_principal.append(grupo)
+        for grupo in (self.grupo_historico, self.grupo_perfis):
+            coluna_secundaria.append(grupo)
+        colunas.append(coluna_principal)
+        colunas.append(coluna_secundaria)
+        breakpoint_medio = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse("max-width: 1100px")
+        )
+        breakpoint_medio.add_setter(coluna_secundaria, "width-request", 355)
+        self.add_breakpoint(breakpoint_medio)
+        breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 940px"))
+        breakpoint.add_setter(colunas, "orientation", Gtk.Orientation.VERTICAL)
+        breakpoint.add_setter(colunas, "spacing", 16)
+        breakpoint.add_setter(coluna_secundaria, "width-request", -1)
+        breakpoint.add_setter(coluna_secundaria, "hexpand", True)
+        breakpoint.add_setter(self.caixa_sensores, "max-children-per-line", 2)
+        self.add_breakpoint(breakpoint)
+        breakpoint_pequeno = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse("max-width: 600px")
+        )
+        breakpoint_pequeno.add_setter(colunas, "spacing", 12)
+        breakpoint_pequeno.add_setter(self.logo_aster, "visible", False)
+        breakpoint_pequeno.add_setter(self.titulo_janela, "title", "Aster")
+        breakpoint_pequeno.add_setter(self.titulo_janela, "subtitle", "")
+        self.add_breakpoint(breakpoint_pequeno)
+        conteudo.append(colunas)
         conteudo.append(detalhes)
 
         clamp.set_child(conteudo)
@@ -1516,8 +1549,8 @@ class JanelaAster(Adw.ApplicationWindow):
             cartao.append(rotulo)
 
             grafico = Gtk.DrawingArea()
-            grafico.set_content_width(140)
-            grafico.set_content_height(86)
+            grafico.set_content_width(200)
+            grafico.set_content_height(138)
             grafico.set_hexpand(True)
             grafico.add_css_class("aster-gauge")
             temp = sensor.temperatura_c if sensor.disponivel else None
@@ -1528,15 +1561,19 @@ class JanelaAster(Adw.ApplicationWindow):
             grafico.update_property(
                 [Gtk.AccessibleProperty.LABEL], [sensor.rotulo_acessivel]
             )
-            cartao.append(grafico)
-
             valor = Gtk.Label(label=sensor.valor_texto)
-            valor.set_xalign(0.0)
+            valor.set_halign(Gtk.Align.CENTER)
+            valor.set_valign(Gtk.Align.CENTER)
             valor.set_wrap(True)
             valor.add_css_class(
                 "aster-metric-value" if sensor.disponivel else "aster-metric-muted"
             )
-            cartao.append(valor)
+            valor.add_css_class("aster-gauge-reading")
+            overlay_gauge = Gtk.Overlay()
+            overlay_gauge.set_child(grafico)
+            overlay_gauge.add_overlay(valor)
+            overlay_gauge.set_measure_overlay(valor, False)
+            cartao.append(overlay_gauge)
 
             detalhe = Gtk.Label(label=sensor.detalhe)
             detalhe.set_xalign(0.0)
@@ -1551,9 +1588,9 @@ class JanelaAster(Adw.ApplicationWindow):
         cx = largura / 2
         cy = altura * 0.86
         raio = max(8.0, min(largura * 0.34, altura * 0.72))
-        inicio = math.radians(225)
-        extensao = math.radians(270)
-        contexto.set_line_width(7)
+        inicio = math.radians(140)
+        extensao = math.radians(260)
+        contexto.set_line_width(8)
         contexto.set_line_cap(1)
         contexto.set_source_rgba(0.5, 0.5, 0.58, 0.28)
         contexto.arc(cx, cy, raio, inicio, inicio + extensao)
@@ -1561,10 +1598,13 @@ class JanelaAster(Adw.ApplicationWindow):
         if temperatura is None:
             return
         fracao = min(1.0, max(0.0, temperatura / 100.0))
-        cor = (0.77, 0.71, 1.0, 1.0) if Adw.StyleManager.get_default().get_dark() else (0.31, 0.21, 0.74, 1.0)
+        cor = (0.73, 0.65, 1.0, 1.0) if Adw.StyleManager.get_default().get_dark() else (0.31, 0.21, 0.74, 1.0)
         contexto.set_source_rgba(*cor)
         contexto.arc(cx, cy, raio, inicio, inicio + extensao * fracao)
         contexto.stroke()
+        fim = inicio + extensao * fracao
+        contexto.arc(cx + raio * math.cos(fim), cy + raio * math.sin(fim), 5, 0, math.tau)
+        contexto.fill()
 
     def _registrar_amostra_historico(self, snapshot) -> None:
         if snapshot.origem != "real":
@@ -1667,8 +1707,8 @@ class JanelaAster(Adw.ApplicationWindow):
         largura_plot, altura_plot = x1 - x0, y1 - y0
         tema_escuro = Adw.StyleManager.get_default().get_dark()
         cores = {
-            "cpu": (0.77, 0.71, 1.0, 1.0) if tema_escuro else (0.31, 0.21, 0.74, 1.0),
-            "sistema": (0.50, 0.81, 1.0, 1.0) if tema_escuro else (0.0, 0.37, 0.60, 1.0),
+            "cpu": (0.73, 0.65, 1.0, 1.0) if tema_escuro else (0.31, 0.21, 0.74, 1.0),
+            "sistema": (0.38, 0.89, 0.77, 1.0) if tema_escuro else (0.0, 0.46, 0.36, 1.0),
         }
         for chave in ("cpu", "sistema"):
             segmentos: list[list[tuple[float, float]]] = []

@@ -7,6 +7,96 @@
   color: #f4f5f8;
 }
 
+/* Interface Aster: marca violeta e superfícies opacas, adaptadas ao tema GNOME. */
+.aster-window {
+  font-family: "Manrope", sans-serif;
+}
+
+headerbar.aster-headerbar {
+  background-color: #5036bd;
+  color: #f4f5f8;
+  box-shadow: none;
+}
+
+headerbar.aster-headerbar windowtitle,
+headerbar.aster-headerbar windowtitle label {
+  color: #f4f5f8;
+  font-family: "Space Grotesk", sans-serif;
+}
+
+headerbar.aster-headerbar button,
+headerbar.aster-headerbar dropdown,
+headerbar.aster-headerbar dropdown button {
+  color: #f4f5f8;
+  background-color: alpha(#17122f, 0.24);
+  border-color: alpha(#ffffff, 0.30);
+}
+
+headerbar.aster-headerbar button:hover,
+headerbar.aster-headerbar dropdown button:hover {
+  background-color: alpha(#ffffff, 0.16);
+}
+
+.aster-dashboard-grid {
+  min-width: 0;
+}
+
+.aster-dashboard-primary,
+.aster-dashboard-secondary {
+  min-width: 0;
+}
+
+.aster-temperature-panel {
+  padding: 0.7em;
+  border: 1px solid alpha(currentColor, 0.13);
+  border-radius: 1.15em;
+  background-color: @card_bg_color;
+}
+
+.aster-temperature-art {
+  opacity: 0.16;
+}
+
+.aster-metric-card {
+  min-width: 0;
+  padding: 0.6em;
+  border: 1px solid alpha(currentColor, 0.12);
+  border-radius: 1em;
+  background-color: @card_bg_color;
+}
+
+.aster-gauge-reading {
+  font-size: 1.35em;
+}
+
+.aster-theme-selector,
+.aster-theme-selector button {
+  color: #f4f5f8;
+  background-color: alpha(#17122f, 0.24);
+  border-color: alpha(#ffffff, 0.30);
+}
+
+.aster-legend-cpu {
+  color: #baa6ff;
+}
+
+.aster-legend-system {
+  color: #61e3c4;
+}
+
+.aster-history-summary,
+.aster-metric-value,
+.aster-slider-value {
+  font-family: "Manrope", sans-serif;
+}
+
+.aster-metric-title,
+.aster-callout-title,
+preferencesgroup > label.title {
+  font-family: "Space Grotesk", sans-serif;
+}
+
+
 .aster-hero-title {
   color: #f4f5f8;
   font-family: "Space Grotesk", sans-serif;
