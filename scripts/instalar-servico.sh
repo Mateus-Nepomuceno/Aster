@@ -106,7 +106,7 @@ if [ "$RESOLVED_SYSTEMD" != "/etc/systemd/system" ]; then
     NO_SYSTEMD=1
 fi
 
-TEMP_ROOT=$(python3 -B -c 'import os,tempfile; print(os.path.realpath(tempfile.gettempdir()))')
+TEMP_ROOT=$(python3 -B -c 'import os; print(os.path.realpath("/tmp"))')
 is_disposable_path() {
     case "$1" in
         "$TEMP_ROOT"/*) return 0 ;;
@@ -121,10 +121,10 @@ if [ "$NO_SYSTEMD" -eq 1 ]; then
     fi
 fi
 
-# A remoção sem systemd pode executar --restore-auto; proíba-a como root.
+# Modo sem systemd é exclusivamente para simulação descartável sem privilégios.
 if [ "$DRY_RUN" -eq 0 ] && [ "$EUID" -eq 0 ]; then
-    if [ "$ACTION" = "uninstall" ] && [ "$NO_SYSTEMD" -eq 1 ]; then
-        echo "Erro: --uninstall --no-systemd é proibido como root; use o systemd real para confirmar a restauração automática." >&2
+    if [ "$NO_SYSTEMD" -eq 1 ]; then
+        echo "Erro: --no-systemd é proibido como root; use uma conta sem privilégios para simulações descartáveis." >&2
         exit 1
     fi
 fi
