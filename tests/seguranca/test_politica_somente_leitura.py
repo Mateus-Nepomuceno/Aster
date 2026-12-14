@@ -1,12 +1,18 @@
-"""Auditoria estática e comportamental da política somente leitura (Ciclo 1).
+"""Auditoria estática e comportamental da política de escrita segregada (Ciclos 1 e 2).
 
-Garante, por inspeção AST e execução isolada sobre árvore somente leitura, que
-o código de produção do repositório:
-- não abre arquivos em modo de escrita ou modifica /sys, /usr ou /usr/local;
-- não acessa o controlador embarcado (/dev/port, ec_sys, /sys/kernel/debug/ec);
-- não instala/carrega módulos fora da árvore (linuwu_sense), serviços systemd
-  nem altera Secure Boot;
-- não referencia arquivos DMI sensíveis (serial/UUID/machine-id).
+Garante, por inspeção AST e execução isolada sobre árvore somente leitura, que:
+- Todos os módulos de diagnóstico, leitura, contrato, fixtures e UI permanecem
+  100% somente leitura (`diagnostico/`, `nitrofin/adaptador/`, `nitrofin/ui/`,
+  `nitrofin/contrato.py`, `nitrofin/ficticio.py`, `nitrofin/controle_contrato.py`,
+  `nitrofin/controle_ficticio.py`, `nitrofin/controle/curva.py`,
+  `nitrofin/controle/cliente.py`);
+- A escrita de arquivos em Python no Ciclo 2 é permitida EXCLUSIVAMENTE no
+  módulo isolado `nitrofin/controle/hw_pwm.py` (com `nitrofin/controle/daemon.py`
+  restrito apenas ao ciclo de vida do socket Unix, sem escrita em `/sys` ou arquivos);
+- Todo o repositório proíbe acesso direto ao controlador embarcado (`/dev/port`,
+  `ec_sys`, `/sys/kernel/debug/ec`), carregamento de `linuwu_sense`, alteração de
+  Secure Boot, gravação em `/usr` ou `/usr/local`, leitura de DMI sensível
+  (serial/UUID/machine-id) e permissões world-writable (`0666`/`0777`/`o+w`).
 """
 
 from __future__ import annotations
@@ -24,30 +30,37 @@ RAIZ_REPO = Path(__file__).resolve().parents[2]
 PASTAS_PRODUCAO_PY = ("nitrofin", "diagnostico")
 PASTAS_SCRIPTS = ("scripts", "packaging")
 
-METODOS_ESCRITA_PATH = {
+# Único módulo Python autorizado a escrever em sysfs (whitelisted `pwm*` do `acer_wmi`).
+MODULOS_PY_ESCRITA_HW_PERMITIDOS = frozenset({"nitrofin/controle/hw_pwm.py"})
+
+# Módulo daemon autorizado apenas a gerenciar ciclo de vida de socket (mkdir/unlink/chmod restrito),
+# nunca a gravar arquivos de dados ou escrever diretamente em /sys.
+MODULOS_PY_GERENCIA_SOCKET_PERMITIDOS = frozenset({"nitrofin/controle/daemon.py"})
+
+METODOS_ESCRITA_DADOS_PATH = {
     "write_text",
     "write_bytes",
     "touch",
-    "mkdir",
-    "unlink",
-    "rmdir",
     "rename",
-    "chmod",
     "symlink_to",
     "hardlink_to",
 }
 
-CHAMADAS_ESCRITA_OS_SHUTIL = {
+METODOS_GERENCIA_DIR_SOCKET_PATH = {
+    "mkdir",
+    "unlink",
+    "rmdir",
+    "chmod",
+}
+
+METODOS_ESCRITA_PATH = METODOS_ESCRITA_DADOS_PATH | METODOS_GERENCIA_DIR_SOCKET_PATH
+
+CHAMADAS_ESCRITA_DADOS_OS_SHUTIL = {
     ("os", "write"),
-    ("os", "chmod"),
     ("os", "chown"),
     ("os", "remove"),
-    ("os", "unlink"),
     ("os", "rename"),
     ("os", "replace"),
-    ("os", "mkdir"),
-    ("os", "makedirs"),
-    ("os", "rmdir"),
     ("os", "symlink"),
     ("os", "link"),
     ("os", "system"),
@@ -59,27 +72,18 @@ CHAMADAS_ESCRITA_OS_SHUTIL = {
     ("shutil", "rmtree"),
 }
 
-CHAMADAS_ESCRITA_IMPORT_DIRETO = {
-    "write",
-    "chmod",
-    "chown",
-    "remove",
-    "unlink",
-    "rename",
-    "replace",
-    "mkdir",
-    "makedirs",
-    "rmdir",
-    "symlink",
-    "link",
-    "system",
-    "copy",
-    "copy2",
-    "copyfile",
-    "copytree",
-    "move",
-    "rmtree",
+CHAMADAS_GERENCIA_SOCKET_OS = {
+    ("os", "chmod"),
+    ("os", "unlink"),
+    ("os", "mkdir"),
+    ("os", "makedirs"),
+    ("os", "rmdir"),
 }
+
+CHAMADAS_ESCRITA_OS_SHUTIL = CHAMADAS_ESCRITA_DADOS_OS_SHUTIL | CHAMADAS_GERENCIA_SOCKET_OS
+
+CHAMADAS_ESCRITA_IMPORT_DIRETO = {nome for _, nome in CHAMADAS_ESCRITA_OS_SHUTIL}
+CHAMADAS_GERENCIA_SOCKET_IMPORT_DIRETO = {nome for _, nome in CHAMADAS_GERENCIA_SOCKET_OS}
 
 SUBPROCESS_COMANDOS_MUTACAO = {
     "sudo",
@@ -134,6 +138,12 @@ CAMPOS_DMI_SENSIVEIS = (
 
 MODOS_ESCRITA = set("wax+")
 
+# Padrões de permissão world-writable proibidos em scripts e arquivos de empacotamento.
+REGEX_WORLD_WRITABLE_SCRIPT = re.compile(
+    r"(?:chmod\s+(?:-[A-Za-z]+\s+)*(?:0?[0-7]{2}[2367]\b|(?:[ao]+)?\+[^\s]*w)|\b0?(?:666|777)\b)",
+    re.IGNORECASE,
+)
+
 
 def _arquivos_python_producao() -> list[Path]:
     arquivos: list[Path] = []
@@ -155,7 +165,14 @@ def _arquivos_scripts_empacotamento() -> list[Path]:
         if not raiz.is_dir():
             continue
         for arquivo in sorted(raiz.rglob("*")):
-            if arquivo.is_file() and arquivo.suffix in (".sh", ".py", ".desktop", ".service", ""):
+            if arquivo.is_file() and arquivo.suffix in (
+                ".sh",
+                ".py",
+                ".desktop",
+                ".service",
+                ".in",
+                "",
+            ):
                 arquivos.append(arquivo)
     return arquivos
 
@@ -186,7 +203,52 @@ def _modo_contem_escrita(node: ast.AST | None) -> bool:
     return False
 
 
-def _auditar_ast_escrita(codigo: str, rotulo: str) -> list[str]:
+def _inteiro_e_world_writable(node: ast.AST | None) -> bool:
+    """Detecta literais de permissão POSIX com bit de escrita para outros (0o002)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return bool(node.value & 0o002)
+    return False
+
+
+def _auditar_ast_permissoes_world_writable(codigo: str, rotulo: str) -> list[str]:
+    """Detecta qualquer uso de 0666/0777 ou bit world-writable (S_IWOTH) em Python."""
+    violacoes: list[str] = []
+    arvore = ast.parse(codigo, filename=rotulo)
+
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Attribute) and no.attr == "S_IWOTH":
+            violacoes.append(f"{rotulo}:{no.lineno}: uso proibido de S_IWOTH (world-writable)")
+
+        if not isinstance(no, ast.Call):
+            continue
+
+        nome_chamada: str | None = None
+        if isinstance(no.func, ast.Attribute):
+            nome_chamada = no.func.attr
+        elif isinstance(no.func, ast.Name):
+            nome_chamada = no.func.id
+
+        if nome_chamada in ("chmod", "mkdir", "makedirs", "umask"):
+            for arg in no.args:
+                if _inteiro_e_world_writable(arg) and nome_chamada != "umask":
+                    violacoes.append(
+                        f"{rotulo}:{no.lineno}: {nome_chamada}() com permissão world-writable ({oct(arg.value)})"
+                    )
+            for kw in no.keywords:
+                if kw.arg == "mode" and _inteiro_e_world_writable(kw.value):
+                    violacoes.append(
+                        f"{rotulo}:{no.lineno}: {nome_chamada}(mode=...) world-writable ({oct(kw.value.value)})"
+                    )
+
+    return violacoes
+
+
+def _auditar_ast_escrita(
+    codigo: str,
+    rotulo: str,
+    *,
+    permitir_gerencia_socket: bool = False,
+) -> list[str]:
     """Inspeciona AST Python procurando chamadas de escrita ou mutação proibidas."""
     violacoes: list[str] = []
     arvore = ast.parse(codigo, filename=rotulo)
@@ -214,7 +276,11 @@ def _auditar_ast_escrita(codigo: str, rotulo: str) -> list[str]:
                             violacoes.append(
                                 f"{rotulo}:{no.lineno}: {alvo}() com flag de escrita {sub.attr}"
                             )
-                else:
+                elif not (
+                    permitir_gerencia_socket
+                    and alvo.startswith("os.")
+                    and alvo.split(".", 1)[1] in CHAMADAS_GERENCIA_SOCKET_IMPORT_DIRETO
+                ):
                     violacoes.append(f"{rotulo}:{no.lineno}: chamada proibida {alvo}()")
             elif no.func.id == "open":
                 modo_arg = no.args[1] if len(no.args) >= 2 else None
@@ -243,7 +309,12 @@ def _auditar_ast_escrita(codigo: str, rotulo: str) -> list[str]:
                     violacoes.append(f"{rotulo}:{no.lineno}: .open() com modo de escrita")
 
             # 3. Métodos de mutação de Path (distinguindo Path.replace(target) de str.replace(a, b))
-            if attr in METODOS_ESCRITA_PATH:
+            metodos_bloqueados = (
+                METODOS_ESCRITA_DADOS_PATH
+                if permitir_gerencia_socket
+                else METODOS_ESCRITA_PATH
+            )
+            if attr in metodos_bloqueados:
                 violacoes.append(f"{rotulo}:{no.lineno}: chamada proibida .{attr}()")
             elif attr == "replace":
                 e_chamada_os = isinstance(no.func.value, ast.Name) and no.func.value.id == "os"
@@ -253,7 +324,12 @@ def _auditar_ast_escrita(codigo: str, rotulo: str) -> list[str]:
             # 4. Chamadas os.* / shutil.* de mutação
             if isinstance(no.func.value, ast.Name):
                 par = (no.func.value.id, attr)
-                if par in CHAMADAS_ESCRITA_OS_SHUTIL:
+                chamadas_bloqueadas = (
+                    CHAMADAS_ESCRITA_DADOS_OS_SHUTIL
+                    if permitir_gerencia_socket
+                    else CHAMADAS_ESCRITA_OS_SHUTIL
+                )
+                if par in chamadas_bloqueadas:
                     violacoes.append(f"{rotulo}:{no.lineno}: chamada proibida {par[0]}.{par[1]}()")
                 if par == ("os", "open"):
                     for sub in ast.walk(no):
@@ -286,18 +362,27 @@ def _auditar_ast_escrita(codigo: str, rotulo: str) -> list[str]:
 
 
 class TestePoliticaSomenteLeitura(unittest.TestCase):
-    """Auditoria estática e dinâmica da política de somente leitura do Ciclo 1."""
+    """Auditoria estática e dinâmica da política de escrita segregada (Ciclos 1 e 2)."""
 
     def test_existe_codigo_producao_para_auditar(self) -> None:
         arquivos = _arquivos_python_producao()
         nomes = {str(p.relative_to(RAIZ_REPO)) for p in arquivos}
-        self.assertIn("nitrofin/contrato.py", nomes)
-        self.assertIn("nitrofin/ficticio.py", nomes)
-        self.assertIn("diagnostico/nitrofin.py", nomes)
+        for obrigatorio in (
+            "nitrofin/contrato.py",
+            "nitrofin/ficticio.py",
+            "nitrofin/controle_contrato.py",
+            "nitrofin/controle_ficticio.py",
+            "diagnostico/nitrofin.py",
+        ):
+            self.assertIn(obrigatorio, nomes)
 
-    def test_auditor_ast_detecta_violacoes_reais_sem_falso_positivo_em_str_replace(self) -> None:
-        amostra_segura = 'texto = "1.5".replace(".", ",")\n'
-        self.assertEqual(_auditar_ast_escrita(amostra_segura, "seguro.py"), [])
+    def test_auditor_ast_detecta_violacoes_reais_e_world_writable(self) -> None:
+        amostra_segura = 'texto = "1.5".replace(".", ",")\nos.chmod("/tmp/s", 0o660)\n'
+        self.assertEqual(
+            _auditar_ast_escrita(amostra_segura, "daemon.py", permitir_gerencia_socket=True),
+            [],
+        )
+        self.assertEqual(_auditar_ast_permissoes_world_writable(amostra_segura, "daemon.py"), [])
 
         amostra_proibida = "\n".join(
             [
@@ -312,13 +397,62 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
         achados = _auditar_ast_escrita(amostra_proibida, "proibido.py")
         self.assertEqual(len(achados), 6, msg=f"Esperado 6 violações, obtido: {achados}")
 
-    def test_ast_sem_operacoes_de_escrita_em_codigo_producao(self) -> None:
+        amostra_world = "\n".join(
+            [
+                'os.chmod("/run/nitrofin/nitrofind.sock", 0o666)',
+                'Path("/run/nitrofin").mkdir(mode=0o777)',
+                "flag = stat.S_IWOTH",
+            ]
+        )
+        achados_world = _auditar_ast_permissoes_world_writable(amostra_world, "world.py")
+        self.assertEqual(len(achados_world), 3, msg=f"Esperado 3 violações world-writable: {achados_world}")
+
+        for linha_ok in ("chmod 0755 /opt/nitrofin", "chmod 0660 /run/nitrofin/s", "chmod u+w arquivo"):
+            self.assertIsNone(REGEX_WORLD_WRITABLE_SCRIPT.search(linha_ok))
+        for linha_ruim in ("chmod 0666 /run/nitrofin/s", "chmod 777 /opt/x", "chmod o+w arq", "SocketMode=0666"):
+            self.assertIsNotNone(REGEX_WORLD_WRITABLE_SCRIPT.search(linha_ruim))
+
+    def test_ast_escrita_segregada_apenas_em_hw_pwm(self) -> None:
+        """Proíbe escrita em todos os módulos exceto `nitrofin/controle/hw_pwm.py`."""
         violacoes: list[str] = []
         for arquivo in _arquivos_python_producao():
             rel = str(arquivo.relative_to(RAIZ_REPO))
-            violacoes.extend(_auditar_ast_escrita(arquivo.read_text(encoding="utf-8"), rel))
+            if rel in MODULOS_PY_ESCRITA_HW_PERMITIDOS:
+                # Mesmo em hw_pwm.py, subprocess com shell=True ou comandos de mutação continuam proibidos
+                arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=rel)
+                for no in ast.walk(arvore):
+                    if isinstance(no, ast.Call) and isinstance(no.func, ast.Attribute):
+                        if isinstance(no.func.value, ast.Name) and no.func.value.id == "subprocess":
+                            violacoes.append(f"{rel}:{no.lineno}: hw_pwm.py não deve executar subprocess")
+                continue
 
-        self.assertEqual(violacoes, [], msg="Violações de somente leitura detectadas:\n" + "\n".join(violacoes))
+            permitir_socket = rel in MODULOS_PY_GERENCIA_SOCKET_PERMITIDOS
+            violacoes.extend(
+                _auditar_ast_escrita(
+                    arquivo.read_text(encoding="utf-8"),
+                    rel,
+                    permitir_gerencia_socket=permitir_socket,
+                )
+            )
+
+        self.assertEqual(
+            violacoes,
+            [],
+            msg="Violações da política de escrita segregada detectadas:\n" + "\n".join(violacoes),
+        )
+
+    def test_ast_sem_permissoes_world_writable_em_codigo_producao(self) -> None:
+        violacoes: list[str] = []
+        for arquivo in _arquivos_python_producao():
+            rel = str(arquivo.relative_to(RAIZ_REPO))
+            violacoes.extend(
+                _auditar_ast_permissoes_world_writable(arquivo.read_text(encoding="utf-8"), rel)
+            )
+        self.assertEqual(
+            violacoes,
+            [],
+            msg="Permissões world-writable (0666/0777/S_IWOTH) proibidas:\n" + "\n".join(violacoes),
+        )
 
     def test_ast_sem_ec_dkms_systemd_usr_local_ou_dmi_sensivel(self) -> None:
         violacoes: list[str] = []
@@ -352,11 +486,10 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
 
         self.assertEqual(violacoes, [], msg="\n".join(violacoes))
 
-    def test_scripts_empacotamento_sem_usr_local_systemd_ou_elevacao(self) -> None:
-        """Audita scripts/packaging assim que forem integrados (pronto para a 2ª rodada)."""
-        padroes_proibidos_script = (
+    def test_scripts_empacotamento_sem_usr_local_ec_dkms_ou_world_writable(self) -> None:
+        """Audita scripts/packaging segregando instalador de usuário e instalador de serviço."""
+        padroes_proibidos_globais = (
             "/usr/local",
-            "/etc/systemd/system",
             "/dev/port",
             "ec_sys",
             "modprobe",
@@ -368,19 +501,32 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
         )
         violacoes: list[str] = []
         for arquivo in _arquivos_scripts_empacotamento():
-            rel = arquivo.relative_to(RAIZ_REPO)
-            for idx, linha in enumerate(arquivo.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            rel = str(arquivo.relative_to(RAIZ_REPO))
+            e_artefato_servico = rel in (
+                "scripts/instalar-servico.sh",
+                "packaging/nitrofind.service.in",
+            )
+            for idx, linha in enumerate(
+                arquivo.read_text(encoding="utf-8", errors="replace").splitlines(),
+                start=1,
+            ):
                 limpa = linha.strip()
                 if not limpa or limpa.startswith("#"):
                     continue
-                for padrao in padroes_proibidos_script:
+                for padrao in padroes_proibidos_globais:
                     if padrao in limpa:
                         violacoes.append(f"{rel}:{idx}: padrão proibido em script/empacotamento: {padrao!r}")
+                if not e_artefato_servico and "/etc/systemd/system" in limpa:
+                    violacoes.append(
+                        f"{rel}:{idx}: empacotamento de usuário não pode referenciar /etc/systemd/system"
+                    )
                 if re.search(
                     r"(?:install|cp|mv|rm|mkdir|ln|tee|PREFIX=|DESTDIR=|>)\s*[^\n]*?/usr/(?:bin|lib|share)\b",
                     limpa,
                 ):
                     violacoes.append(f"{rel}:{idx}: tentativa de gravação na árvore imutável /usr")
+                if REGEX_WORLD_WRITABLE_SCRIPT.search(limpa):
+                    violacoes.append(f"{rel}:{idx}: permissão world-writable proibida em script/empacotamento")
 
         self.assertEqual(violacoes, [], msg="\n".join(violacoes))
 

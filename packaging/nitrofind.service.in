@@ -1,0 +1,30 @@
+[Unit]
+Description=Nitrofin — serviço mínimo de controle seguro de ventoinhas (Acer Nitro AN515-58)
+After=multi-user.target
+ConditionPathExists=/sys/devices/platform/acer-wmi
+
+[Service]
+Type=simple
+Group=wheel
+ExecStart=@BINDIR@/nitrofind --socket /run/nitrofin/nitrofind.sock
+ExecStopPost=-@BINDIR@/nitrofind --restore-auto
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=nitrofin
+RuntimeDirectoryMode=0750
+UMask=0007
+ProtectSystem=strict
+ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

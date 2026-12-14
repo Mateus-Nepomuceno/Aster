@@ -51,10 +51,12 @@ O instalador opera sem `root`, recusa prefixos sob `/usr`, `/usr/local`, `/etc` 
   - RGB de 4 zonas e limite de carga aparecem como `não detectado` com `acer_wmi` nativo e não expõem controles.
   - Nenhum número de série, UUID ou identificador pessoal é coletado ou exibido.
 - **Resultado simulado**: `79/79` testes passando (`3` em `diagnostico/` + `76` em `tests/`, incluindo `35` testes independentes de segurança, privacidade, política AST somente leitura, bordas de sensores/symlinks e reversão limpa da instalação em prefixo descartável).
-- **Ainda fora de escopo / sem validação**: inspeção visual interativa prolongada no desktop com suspensão/retomada e qualquer controle físico de escrita (perfis, ventoinhas, serviço privilegiado, RGB ou limite de carga — bloqueados até decisão explícita e revisão de segurança).
+- **Ensaio físico posterior ao Ciclo 1**: a coordenação reportou um único teste autorizado de Máximo por 5 s no AN515-58, com aumento de RPM e retorno confirmado a `auto`; isso não faz parte do monitor `v0.1.0` e não valida modos manuais, curvas ou uso prolongado. Os detalhes e a origem do relato estão em [docs/validacao-ciclo-2.md](docs/validacao-ciclo-2.md).
+- **Ainda sem validação**: inspeção visual interativa prolongada, suspensão/retomada real, GPU ativa após esse ensaio, outros modos ou ensaios físicos, outros modelos Acer e outros sistemas. Qualquer novo teste físico requer autorização específica, revisão de segurança e plano de interrupção e reversão. RGB e limite de carga continuam sem suporte detectado.
 
 ## Documentação e governança
 
+- Compatibilidade de hardware e sistema operacional, com os limites de suporte: [docs/compatibilidade-hardware-os.md](docs/compatibilidade-hardware-os.md)
 - Decisão técnica (`nitro-control` vs. adaptação mínima) e contrato v1.0: [docs/arquitetura-ciclo-1.md](docs/arquitetura-ciclo-1.md)
 - Roadmap do Ciclo 1: [docs/roadmap.md](docs/roadmap.md)
 - Relatório independente de segurança e critérios de liberação: [docs/validacao-ciclo-1.md](docs/validacao-ciclo-1.md)

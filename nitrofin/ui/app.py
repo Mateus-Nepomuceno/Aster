@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, Gtk
 
 from nitrofin import APP_ID
 from nitrofin.contrato import ProvedorLeitura
+from nitrofin.controle_contrato import ProtocoloClienteControle
 from nitrofin.ui.janela import JanelaNitrofin
 
 CAMINHO_CSS = Path(__file__).with_name("style.css")
@@ -33,13 +34,14 @@ def carregar_css_padrao() -> Gtk.CssProvider | None:
 
 
 class AplicacaoNitrofin(Adw.Application):
-    """Aplicação GTK 4 / libadwaita com injeção de dependência do ProvedorLeitura."""
+    """Aplicação GTK 4 / libadwaita com injeção de ProvedorLeitura e cliente de controle."""
 
     def __init__(
         self,
         provedor: ProvedorLeitura,
         intervalo_segundos: int = 2,
         application_id: str = APP_ID,
+        cliente_controle: ProtocoloClienteControle | None = None,
     ) -> None:
         super().__init__(
             application_id=application_id,
@@ -47,6 +49,7 @@ class AplicacaoNitrofin(Adw.Application):
         )
         self.provedor = provedor
         self.intervalo_segundos = intervalo_segundos
+        self.cliente_controle = cliente_controle
         self.janela: JanelaNitrofin | None = None
         self._css_provider: Gtk.CssProvider | None = None
 
@@ -66,5 +69,6 @@ class AplicacaoNitrofin(Adw.Application):
                 application=self,
                 provedor=self.provedor,
                 intervalo_segundos=self.intervalo_segundos,
+                cliente_controle=self.cliente_controle,
             )
         self.janela.present()

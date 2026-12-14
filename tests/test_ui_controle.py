@@ -1,0 +1,271 @@
+"""Testes da interface de controle seguro de ventoinhas (Ciclo 2 — modelo e GTK 4/libadwaita)."""
+
+from __future__ import annotations
+
+import unittest
+
+from nitrofin.controle_contrato import (
+    CURVAS_PADRAO,
+    AcessoNegadoControle,
+    ComandoInvalidoControle,
+    EstadoControleVentoinhas,
+    ServicoIndisponivel,
+)
+from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
+from nitrofin.ficticio import ProvedorFicticio
+from nitrofin.ui.__main__ import criar_parser, resolver_cliente_controle
+from nitrofin.ui.modelo_controle import (
+    construir_estado_controle,
+    construir_estado_controle_sem_servico,
+    marcar_erro_controle,
+)
+
+
+class ClienteEspiaoManual(ClienteControleFicticio):
+    """Subclasse auxiliar para contar quantas chamadas definir_manual ocorrem."""
+
+    def __init__(self, cenario: str = "ativo_auto") -> None:
+        super().__init__(cenario)
+        self.chamadas_manual = 0
+
+    def definir_manual(self, cpu_pct: int, gpu_pct: int) -> EstadoControleVentoinhas:
+        self.chamadas_manual += 1
+        return super().definir_manual(cpu_pct, gpu_pct)
+
+
+class TesteModeloControle(unittest.TestCase):
+    def test_sem_servico_desabilita_controles(self):
+        estado = construir_estado_controle_sem_servico()
+        self.assertFalse(estado.cliente_configurado)
+        self.assertFalse(estado.servico_ativo)
+        self.assertFalse(estado.controles_habilitados)
+        self.assertEqual(estado.modo, "auto")
+        self.assertFalse(estado.mostrar_destaque_restaurar)
+
+    def test_distingue_controle_real_de_simulado(self):
+        sim = construir_estado_controle(
+            EstadoControleVentoinhas(servico_ativo=True, origem="simulado", modo="auto")
+        )
+        real = construir_estado_controle(
+            EstadoControleVentoinhas(servico_ativo=True, origem="real", modo="auto")
+        )
+        self.assertTrue(sim.eh_simulado)
+        self.assertEqual(sim.origem_texto, "Controle simulado")
+        self.assertFalse(real.eh_simulado)
+        self.assertEqual(real.origem_texto, "Controle real")
+
+    def test_piso_termico_exibe_pedido_vs_aplicado(self):
+        cliente = ClienteControleFicticio("carga_alta_piso")
+        bruto = cliente.definir_manual(20, 20)
+        estado = construir_estado_controle(bruto)
+
+        self.assertTrue(estado.piso_seguranca_ativo)
+        self.assertEqual(estado.alvo_cpu_pct, 20)
+        self.assertEqual(estado.aplicado_cpu_pct, 70)
+        self.assertEqual(estado.aplicado_gpu_pct, 40)
+        self.assertIn("20%", estado.piso_resumo_texto or "")
+        self.assertIn("70%", estado.piso_resumo_texto or "")
+        self.assertIn("40%", estado.piso_resumo_texto or "")
+        self.assertTrue(estado.mostrar_destaque_restaurar)
+
+    def test_emergencia_termica_sinalizada(self):
+        cliente = ClienteControleFicticio("emergencia_termica")
+        estado = construir_estado_controle(cliente.obter_status())
+        self.assertTrue(estado.emergencia_termica)
+        self.assertIn("100%", estado.emergencia_texto or "")
+        self.assertTrue(estado.mostrar_destaque_restaurar)
+
+    def test_erros_servico_e_permissao_nao_fingem_aplicacao(self):
+        base = construir_estado_controle(
+            EstadoControleVentoinhas(servico_ativo=True, origem="simulado", modo="auto")
+        )
+
+        indisp = marcar_erro_controle(base, ServicoIndisponivel("socket ausente"), eh_simulado=True)
+        self.assertFalse(indisp.servico_ativo)
+        self.assertFalse(indisp.controles_habilitados)
+        self.assertIn("socket ausente", indisp.erro_controle or "")
+
+        negado = marcar_erro_controle(base, AcessoNegadoControle("grupo nao autorizado"), eh_simulado=True)
+        self.assertTrue(negado.acesso_negado)
+        self.assertFalse(negado.controles_habilitados)
+        self.assertFalse(negado.estado_confirmado)
+        self.assertEqual(negado.modo_texto, "Indisponível (estado não confirmado)")
+        self.assertIn("grupo nao autorizado", negado.erro_controle or "")
+
+        invalido = marcar_erro_controle(base, ComandoInvalidoControle("fora da faixa"), eh_simulado=True)
+        self.assertTrue(invalido.controles_habilitados)
+        self.assertEqual(invalido.modo, "auto")
+        self.assertIn("fora da faixa", invalido.erro_controle or "")
+
+    def test_servico_indisponivel_descarta_modo_maximo_obsoleto(self):
+        ultimo_status = construir_estado_controle(
+            EstadoControleVentoinhas(
+                servico_ativo=True,
+                origem="real",
+                modo="max",
+                alvo_cpu_pct=100,
+                alvo_gpu_pct=100,
+                aplicado_cpu_pct=100,
+                aplicado_gpu_pct=100,
+                ultimo_evento="Ventoinhas definidas em velocidade máxima (100%).",
+            )
+        )
+
+        estado = marcar_erro_controle(
+            ultimo_status,
+            ServicoIndisponivel("socket ausente"),
+        )
+
+        self.assertFalse(estado.servico_ativo)
+        self.assertFalse(estado.controles_habilitados)
+        self.assertFalse(estado.estado_confirmado)
+        self.assertEqual(estado.modo_texto, "Indisponível (estado não confirmado)")
+        self.assertIsNone(estado.aplicado_cpu_pct)
+        self.assertIsNone(estado.aplicado_gpu_pct)
+        self.assertNotIn("100%", estado.ultimo_evento)
+        self.assertIn("não confirma o estado atual", estado.ultimo_evento)
+
+    def test_cli_simulado_controle_e_fallback(self):
+        parser = criar_parser()
+        args = parser.parse_args(
+            ["--simulado", "gpu_suspensa", "--simulado-controle", "carga_alta_piso"]
+        )
+        self.assertEqual(args.simulado, "gpu_suspensa")
+        self.assertEqual(args.simulado_controle, "carga_alta_piso")
+
+        cliente, aviso = resolver_cliente_controle("ativo_auto")
+        self.assertIsInstance(cliente, ClienteControleFicticio)
+        self.assertIsNone(aviso)
+
+        cliente_padrao, _ = resolver_cliente_controle(None)
+        self.assertIsNone(cliente_padrao)
+
+
+class TesteJanelaControleGtkAdwaita(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, Gtk
+
+        from nitrofin import APP_ID
+        from nitrofin.ui.app import AplicacaoNitrofin
+
+        cls.Gtk = Gtk
+        cls.Adw = Adw
+        if not Gtk.init_check():
+            raise unittest.SkipTest("Display gráfico GTK 4 indisponível neste ambiente")
+        Adw.init()
+        cls.app = AplicacaoNitrofin(
+            provedor=ProvedorFicticio("gpu_suspensa"),
+            intervalo_segundos=0,
+            application_id=f"{APP_ID}.TestesControle",
+        )
+        cls.app.register(None)
+
+    def _criar_janela(self, cliente_controle):
+        from nitrofin.ui.janela import JanelaNitrofin
+
+        return JanelaNitrofin(
+            application=self.app,
+            provedor=ProvedorFicticio("gpu_suspensa"),
+            intervalo_segundos=0,
+            cliente_controle=cliente_controle,
+        )
+
+    def test_todos_os_cinco_cenarios_ficticios_instanciam_sem_erro(self):
+        for cenario in CENARIOS_CONTROLE_FICTICIO:
+            with self.subTest(cenario=cenario):
+                janela = self._criar_janela(ClienteControleFicticio(cenario))
+                try:
+                    self.assertTrue(janela.banner.get_revealed())
+                    self.assertEqual(janela.badge_origem_controle.get_label(), "Controle simulado")
+                    if cenario == "servico_indisponivel":
+                        self.assertFalse(janela.estado_controle_atual.controles_habilitados)
+                        self.assertTrue(janela.caixa_erro_controle.get_visible())
+                        for botao in janela.botoes_modo.values():
+                            self.assertFalse(botao.get_sensitive())
+                        self.assertFalse(janela.botao_aplicar_manual.get_sensitive())
+                        self.assertFalse(janela.botao_restaurar_auto.get_sensitive())
+                    elif cenario == "emergencia_termica":
+                        self.assertTrue(janela.caixa_emergencia.get_visible())
+                        self.assertTrue(janela.estado_controle_atual.emergencia_termica)
+                        self.assertIn("Emergência", janela.banner.get_title())
+                    else:
+                        self.assertTrue(janela.estado_controle_atual.controles_habilitados)
+                        self.assertFalse(janela.caixa_emergencia.get_visible())
+                finally:
+                    janela.destroy()
+
+    def test_fluxo_modos_manual_com_botao_explicito_curva_e_restaurar_auto(self):
+        cliente = ClienteEspiaoManual("ativo_auto")
+        janela = self._criar_janela(cliente)
+        try:
+            # Troca para máximo
+            janela.definir_modo_maximo()
+            self.assertEqual(janela.estado_controle_atual.modo, "max")
+            self.assertTrue(janela.botao_restaurar_auto.has_css_class("suggested-action"))
+
+            # Selecionar modo manual e arrastar sliders NÃO dispara chamadas ao serviço
+            janela.botoes_modo["manual"].set_active(True)
+            self.assertTrue(janela.painel_manual.get_visible())
+            janela.slider_cpu.set_value(65)
+            janela.slider_gpu.set_value(75)
+            self.assertEqual(cliente.chamadas_manual, 0)
+            self.assertEqual(janela.label_cpu_pct.get_label(), "65%")
+            self.assertEqual(janela.label_gpu_pct.get_label(), "75%")
+
+            # Apenas o botão explícito aplica velocidades
+            janela.aplicar_velocidades_manuais()
+            self.assertEqual(cliente.chamadas_manual, 1)
+            self.assertEqual(janela.estado_controle_atual.modo, "manual")
+            self.assertEqual(janela.estado_controle_atual.aplicado_cpu_pct, 65)
+            self.assertEqual(janela.estado_controle_atual.aplicado_gpu_pct, 75)
+
+            # Curvas térmicas padrão
+            for preset in CURVAS_PADRAO:
+                janela.definir_curva(preset)
+                self.assertEqual(janela.estado_controle_atual.modo, "curva")
+                self.assertEqual(janela.estado_controle_atual.preset_curva, preset)
+
+            # Restaurar automático
+            janela.restaurar_automatico()
+            self.assertEqual(janela.estado_controle_atual.modo, "auto")
+            self.assertFalse(janela.botao_restaurar_auto.has_css_class("suggested-action"))
+        finally:
+            janela.destroy()
+
+    def test_carga_alta_piso_exibe_alerta_e_acesso_negado_bloqueia_controles(self):
+        # 1. Piso térmico de segurança
+        janela_piso = self._criar_janela(ClienteControleFicticio("carga_alta_piso"))
+        try:
+            janela_piso.aplicar_velocidades_manuais(cpu_pct=15, gpu_pct=15)
+            self.assertTrue(janela_piso.caixa_piso.get_visible())
+            self.assertEqual(janela_piso.estado_controle_atual.alvo_cpu_pct, 15)
+            self.assertEqual(janela_piso.estado_controle_atual.aplicado_cpu_pct, 70)
+            self.assertEqual(janela_piso.estado_controle_atual.aplicado_gpu_pct, 40)
+
+            janela_piso.restaurar_automatico()
+            self.assertFalse(janela_piso.caixa_piso.get_visible())
+            self.assertEqual(janela_piso.estado_controle_atual.modo, "auto")
+        finally:
+            janela_piso.destroy()
+
+        # 2. Acesso negado não finge alteração e desabilita controles
+        janela_negado = self._criar_janela(ClienteControleFicticio("acesso_negado"))
+        try:
+            janela_negado.definir_modo_maximo()
+            self.assertTrue(janela_negado.caixa_erro_controle.get_visible())
+            self.assertTrue(janela_negado.estado_controle_atual.acesso_negado)
+            self.assertEqual(janela_negado.estado_controle_atual.modo, "auto")
+            self.assertFalse(janela_negado.botao_aplicar_manual.get_sensitive())
+            for botao in janela_negado.botoes_modo.values():
+                self.assertFalse(botao.get_sensitive())
+        finally:
+            janela_negado.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
