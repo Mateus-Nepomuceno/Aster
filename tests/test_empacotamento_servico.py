@@ -1,4 +1,4 @@
-"""Testes de empacotamento reversível do serviço nitrofind em ambiente descartável."""
+"""Testes de empacotamento reversível do serviço asterd em ambiente descartável."""
 
 from pathlib import Path
 import subprocess
@@ -12,10 +12,10 @@ SCRIPT = REPO_ROOT / "scripts" / "instalar-servico.sh"
 
 class TesteEmpacotamentoServico(unittest.TestCase):
     def setUp(self):
-        self._tmp = TemporaryDirectory(prefix="nitrofin-svc-pkg-")
+        self._tmp = TemporaryDirectory(prefix="aster-svc-pkg-")
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
-        self.prefix = self.base / "opt#com espaco" / "nitrofin"
+        self.prefix = self.base / "opt#com espaco" / "aster"
         self.systemd_dir = self.base / "systemd#dir"
 
     def _rodar(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -31,7 +31,7 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         )
 
     def test_recusa_caminhos_na_arvore_imutavel(self):
-        for proibido in ("/usr/local/nitrofin", "/usr/bin", "/lib/nitrofin", "/etc/nitrofin"):
+        for proibido in ("/usr/local/aster", "/usr/bin", "/lib/aster", "/etc/aster"):
             res = self._rodar("--prefix", proibido, "--systemd-dir", str(self.systemd_dir), "--dry-run")
             self.assertNotEqual(res.returncode, 0, f"Deveria recusar prefixo {proibido}")
 
@@ -63,7 +63,7 @@ class TesteEmpacotamentoServico(unittest.TestCase):
             ),
             (
                 "--no-systemd", "--dry-run",
-                "--prefix", "/var/opt/nitrofin",
+                "--prefix", "/var/opt/aster",
                 "--systemd-dir", str(self.systemd_dir),
             ),
         )
@@ -87,8 +87,8 @@ class TesteEmpacotamentoServico(unittest.TestCase):
 
     def test_tmpdir_nao_muda_raiz_descartavel(self):
         resultado = self._rodar(
-            "--prefix", "/var/opt/nitrofin",
-            "--systemd-dir", "/var/opt/nitrofin-test-units",
+            "--prefix", "/var/opt/aster",
+            "--systemd-dir", "/var/opt/aster-test-units",
             "--no-systemd",
             "--dry-run",
             env={"TMPDIR": "/var/opt"},
@@ -105,8 +105,8 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         )
         instalado = self._rodar(*argumentos)
         self.assertEqual(instalado.returncode, 0, instalado.stderr)
-        binario = self.prefix / "bin" / "nitrofind"
-        unit_original = self.systemd_dir / "nitrofind.service"
+        binario = self.prefix / "bin" / "asterd"
+        unit_original = self.systemd_dir / "asterd.service"
 
         removido = self._rodar(
             "--uninstall",
@@ -128,8 +128,8 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         )
         instalado = self._rodar(*argumentos)
         self.assertEqual(instalado.returncode, 0, instalado.stderr)
-        binario = self.prefix / "bin" / "nitrofind"
-        unit = self.systemd_dir / "nitrofind.service"
+        binario = self.prefix / "bin" / "asterd"
+        unit = self.systemd_dir / "asterd.service"
         manifesto = self.prefix / "share" / "manifest-servico.txt"
         libdir = self.prefix / "lib"
         binario.unlink()
@@ -138,13 +138,13 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         removido = self._rodar("--uninstall", *argumentos)
 
         self.assertNotEqual(removido.returncode, 0)
-        self.assertIn("executável nitrofind ausente", removido.stderr)
+        self.assertIn("executável asterd ausente", removido.stderr)
         self.assertTrue(manifesto.is_file())
         self.assertTrue(libdir.is_dir())
 
     def test_uninstall_confirma_parada_e_auto_antes_de_apagar(self):
         texto = SCRIPT.read_text(encoding="utf-8")
-        pos_parada = texto.index('"$SYSTEMCTL_BIN" disable --now nitrofind.service')
+        pos_parada = texto.index('"$SYSTEMCTL_BIN" disable --now asterd.service')
         pos_auto = texto.index('"$BIN_DAEMON" --restore-auto', pos_parada)
         pos_remocao = texto.index('rm -f "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST"', pos_auto)
         self.assertLess(pos_parada, pos_auto)
@@ -159,22 +159,22 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         )
         self.assertEqual(res_inst.returncode, 0, res_inst.stderr)
 
-        bin_daemon = self.prefix / "bin" / "nitrofind"
-        unit = self.systemd_dir / "nitrofind.service"
+        bin_daemon = self.prefix / "bin" / "asterd"
+        unit = self.systemd_dir / "asterd.service"
         manifesto = self.prefix / "share" / "manifest-servico.txt"
-        libdir = self.prefix / "lib" / "nitrofin"
+        libdir = self.prefix / "lib" / "aster"
 
         for esperado in (bin_daemon, unit, manifesto, libdir):
             self.assertTrue(esperado.exists(), f"Esperava existir: {esperado}")
 
         texto_unit = unit.read_text(encoding="utf-8")
         self.assertNotIn("@BINDIR@", texto_unit)
-        self.assertIn(f"ExecStart={bin_daemon} --socket /run/nitrofin/nitrofind.sock", texto_unit)
-        self.assertIn(f"ExecStopPost=-{bin_daemon} --restore-auto", texto_unit)
+        self.assertIn(f"ExecStart={bin_daemon} --socket /run/aster/asterd.sock", texto_unit)
+        self.assertIn(f"ExecStopPost={bin_daemon} --restore-auto", texto_unit)
         for diretiva in (
             "Group=wheel",
             "ProtectSystem=strict",
-            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/nitrofin",
+            "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster",
             "ProtectHome=yes",
             "PrivateTmp=yes",
             "ProtectKernelModules=yes",

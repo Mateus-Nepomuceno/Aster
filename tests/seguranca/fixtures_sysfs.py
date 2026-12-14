@@ -37,8 +37,8 @@ class ArvoreSysfsFicticia:
     """Simulador isolado de árvore ``/sys`` com suporte a casos extremos."""
 
     def __init__(self) -> None:
-        self._area_externa = TemporaryDirectory(prefix="nitrofin-seg-ext-")
-        self._area_sysfs = TemporaryDirectory(prefix="nitrofin-seg-sys-")
+        self._area_externa = TemporaryDirectory(prefix="aster-seg-ext-")
+        self._area_sysfs = TemporaryDirectory(prefix="aster-seg-sys-")
         self.raiz = Path(self._area_sysfs.name)
         self.pasta_externa = Path(self._area_externa.name)
         self._permissoes_alteradas: list[tuple[Path, int]] = []

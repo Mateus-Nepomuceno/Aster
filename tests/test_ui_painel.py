@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from nitrofin.contrato import (
+from aster.contrato import (
     EstadoBateria,
     EstadoEnergiaSistema,
     EstadoPerfilTermico,
@@ -14,9 +14,9 @@ from nitrofin.contrato import (
     LeituraVentoinha,
     SnapshotSistema,
 )
-from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
-from nitrofin.ui.__main__ import criar_parser, resolver_provedor
-from nitrofin.ui.modelo import (
+from aster.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
+from aster.ui.__main__ import criar_parser, resolver_provedor
+from aster.ui.modelo import (
     TEXTO_RECURSO_AUSENTE_CICLO_1,
     TEXTO_SOMENTE_LEITURA,
     construir_estado_painel,
@@ -196,8 +196,8 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         gi.require_version("Adw", "1")
         from gi.repository import Adw, Gtk
 
-        from nitrofin import APP_ID
-        from nitrofin.ui.app import AplicacaoNitrofin
+        from aster import APP_ID
+        from aster.ui.app import AplicacaoNitrofin
 
         cls.Gtk = Gtk
         cls.Adw = Adw
@@ -212,8 +212,8 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         cls.app.register(None)
 
     def test_app_usa_app_id_oficial(self):
-        from nitrofin import APP_ID
-        from nitrofin.ui.app import AplicacaoNitrofin
+        from aster import APP_ID
+        from aster.ui.app import AplicacaoNitrofin
 
         app = AplicacaoNitrofin(
             provedor=ProvedorFicticio("normal"),
@@ -222,8 +222,8 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
         self.assertEqual(app.get_application_id(), APP_ID)
 
     def test_instanciacao_janela_todos_cenarios_sem_controles_escrita(self):
-        from nitrofin.ui.app import carregar_css_padrao
-        from nitrofin.ui.janela import JanelaNitrofin
+        from aster.ui.app import carregar_css_padrao
+        from aster.ui.janela import JanelaNitrofin
 
         css_provider = carregar_css_padrao()
         self.assertIsNotNone(css_provider)
@@ -269,7 +269,7 @@ class TesteJanelaGtkAdwaita(unittest.TestCase):
                     janela.destroy()
 
     def test_janela_preserva_estado_em_erro_de_coleta(self):
-        from nitrofin.ui.janela import JanelaNitrofin
+        from aster.ui.janela import JanelaNitrofin
 
         provedor = ProvedorFalhaNaSegundaColeta(ProvedorFicticio("gpu_suspensa"))
         janela = JanelaNitrofin(application=self.app, provedor=provedor, intervalo_segundos=0)

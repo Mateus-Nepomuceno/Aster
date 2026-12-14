@@ -18,8 +18,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from diagnostico.nitrofin import diagnostico
-from nitrofin.contrato import (
+from diagnostico.aster import diagnostico
+from aster.contrato import (
     EstadoBateria,
     EstadoEnergiaSistema,
     EstadoPerfilTermico,
@@ -32,7 +32,7 @@ from nitrofin.contrato import (
     formatar_rpm_pt,
     formatar_temperatura_pt,
 )
-from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
+from aster.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
 from tests.seguranca.fixtures_sysfs import (
     MARCADOR_FORA_SYSFS,
     MARCADORES_SENSIVEIS_FICTICIOS,
@@ -205,7 +205,7 @@ class TesteDiagnosticoFalhasEPermissoes(unittest.TestCase):
         self.assertNotIn("25000 rpm", saida)
 
     def test_diagnostico_expoe_entrypoint_main(self) -> None:
-        from diagnostico import nitrofin as modulo_diag
+        from diagnostico import aster as modulo_diag
 
         self.assertTrue(callable(getattr(modulo_diag, "main", None)))
 
@@ -360,7 +360,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @staticmethod
     def _leitor_tuned_indisponivel():
-        from nitrofin.adaptador.tuned import LeitorTuneD, ResultadoComando
+        from aster.adaptador.tuned import LeitorTuneD, ResultadoComando
 
         return LeitorTuneD(
             dbus_reader=lambda: None,
@@ -368,12 +368,12 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         )
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.adaptador"),
+        _modulo_disponivel("aster.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_segunda_rodada_adaptador_linux_disponivel_e_contrato(self) -> None:
-        from nitrofin.adaptador import ProvedorAcerLinux
-        from nitrofin.adaptador.tuned import DadosDBusPowerProfiles, LeitorTuneD
+        from aster.adaptador import ProvedorAcerLinux
+        from aster.adaptador.tuned import DadosDBusPowerProfiles, LeitorTuneD
 
         leitor_conflito = LeitorTuneD(
             dbus_reader=lambda: DadosDBusPowerProfiles(
@@ -427,11 +427,11 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         self.assertIsNone(REGEX_UUID.search(serializado))
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.adaptador"),
+        _modulo_disponivel("aster.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_adaptador_tolera_tuned_ausente_e_eacces_sem_excecao(self) -> None:
-        from nitrofin.adaptador import ProvedorAcerLinux
+        from aster.adaptador import ProvedorAcerLinux
 
         if E_ROOT:
             self.skipTest("Permissão 0000 é ignorada quando executado como root.")
@@ -454,12 +454,12 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         self.assertEqual(gpu.temperatura_c, 52.0)
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.adaptador"),
+        _modulo_disponivel("aster.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_adaptador_descarta_rpm_acima_do_teto_sem_explodir_contrato(self) -> None:
         """Regressão bloqueante: RPM > 20000 deve ser descartado, não disparar ValueError."""
-        from nitrofin.adaptador import ProvedorAcerLinux
+        from aster.adaptador import ProvedorAcerLinux
 
         with ArvoreSysfsFicticia() as arvore:
             arvore.popular_acer_completo(fan_cpu_rpm=25000, fan_gpu_rpm=3600)
@@ -478,12 +478,12 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         self.assertEqual(fan_gpu.rpm, 3600)
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.adaptador"),
+        _modulo_disponivel("aster.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_adaptador_contem_symlinks_fora_de_sys_root_e_nao_vaza_arquivo_externo(self) -> None:
         """Regressão bloqueante: symlinks fora de sys_root devem ser rejeitados."""
-        from nitrofin.adaptador import ProvedorAcerLinux
+        from aster.adaptador import ProvedorAcerLinux
 
         with ArvoreSysfsFicticia() as arvore:
             arvore.popular_acer_completo()
@@ -507,12 +507,12 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         self.assertFalse(snap.perfil_termico.disponivel)
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.adaptador"),
+        _modulo_disponivel("aster.adaptador"),
         "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
     )
     def test_adaptador_descarta_bordas_de_arredondamento_temperatura_sem_explodir_contrato(self) -> None:
         """Regressão bloqueante: 1..4 m°C e 149995..149999 m°C não podem gerar ValueError."""
-        from nitrofin.adaptador import ProvedorAcerLinux
+        from aster.adaptador import ProvedorAcerLinux
 
         for temp_mc in (1, 4, 149995, 149999):
             with self.subTest(temp_mc=temp_mc):
@@ -530,12 +530,12 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 self.assertIsNone(cpu.temperatura_c)
 
     @unittest.skipUnless(
-        _modulo_disponivel("nitrofin.ui"),
+        _modulo_disponivel("aster.ui"),
         "Aguardando integração da branch feature/painel-gnome-gtk4 (Elisa) em develop.",
     )
     def test_segunda_rodada_painel_ui_importavel_sem_root(self) -> None:
-        from nitrofin.adaptador import ProvedorAcerLinux
-        from nitrofin.ui.modelo import construir_estado_painel
+        from aster.adaptador import ProvedorAcerLinux
+        from aster.ui.modelo import construir_estado_painel
 
         with ArvoreSysfsFicticia() as arvore:
             arvore.popular_gpu_suspensa(temp_gpu_zero=True, fan_gpu_zero=True)
@@ -559,7 +559,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
         "Aguardando integração da branch feature/empacotamento-usuario (Nina) em develop.",
     )
     def test_segunda_rodada_instalacao_e_reversao_descartavel(self) -> None:
-        with TemporaryDirectory(prefix="nitrofin-install-test-") as area:
+        with TemporaryDirectory(prefix="aster-install-test-") as area:
             home_falso = Path(area) / "home"
             prefixo = home_falso / ".local"
             xdg_data = prefixo / "share"
@@ -601,8 +601,8 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 msg="Instalação não criou artefatos no prefixo descartável.",
             )
 
-            # Atualização deve limpar arquivos obsoletos sob lib/nitrofin
-            obsoleto = prefixo / "lib" / "nitrofin" / "nitrofin" / "_obsoleto_teste.py"
+            # Atualização deve limpar arquivos obsoletos sob lib/aster
+            obsoleto = prefixo / "lib" / "aster" / "aster" / "_obsoleto_teste.py"
             obsoleto.write_text("# lixo\n", encoding="utf-8")
             atualizar = subprocess.run(
                 ["bash", str(SCRIPT_INSTALACAO), "--update", "--prefix", str(prefixo)],
@@ -617,7 +617,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
                 0,
                 msg=f"Atualização descartável falhou: {atualizar.stderr}\n{atualizar.stdout}",
             )
-            self.assertFalse(obsoleto.exists(), msg="--update deixou arquivo obsoleto em lib/nitrofin.")
+            self.assertFalse(obsoleto.exists(), msg="--update deixou arquivo obsoleto em lib/aster.")
 
             desinstalar = subprocess.run(
                 ["bash", str(SCRIPT_INSTALACAO), "--uninstall", "--prefix", str(prefixo)],

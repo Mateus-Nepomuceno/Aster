@@ -2,9 +2,9 @@
 
 Opera 100% em simulação usando diretórios temporários limpos ao final:
 - Nunca toca em `/sys`, `/opt`, `/usr`, `/usr/local`, `/etc` ou `$HOME` real.
-- Valida o contrato v2.0, o cliente fictício, o motor PWM/curvas/daemon `nitrofind`,
-  o modelo de controle da UI GNOME (`nitrofin.ui.modelo_controle`) e o empacotamento
-  reversível do serviço (`scripts/instalar-servico.sh` + `packaging/nitrofind.service.in`).
+- Valida o contrato v2.0, o cliente fictício, o motor PWM/curvas/daemon `asterd`,
+  o modelo de controle da UI GNOME (`aster.ui.modelo_controle`) e o empacotamento
+  reversível do serviço (`scripts/instalar-servico.sh` + `packaging/asterd.service.in`).
 """
 
 from __future__ import annotations
@@ -24,14 +24,14 @@ import threading
 import time
 import unittest
 
-from nitrofin.controle import (
+from aster.controle import (
     ControladorPwmAcer,
     ControladorVentoinhas,
     ClienteControleSocket,
     MotorCurvaTermica,
-    ServidorSocketNitrofind,
+    ServidorSocketAsterd,
 )
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     COMANDOS_SOCKET_PERMITIDOS,
     CURVAS_PADRAO,
     HISTERESE_C,
@@ -54,8 +54,8 @@ from nitrofin.controle_contrato import (
     validar_curva,
     validar_percentual_ventoinha,
 )
-from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
-from nitrofin.ui.modelo_controle import (
+from aster.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
+from aster.ui.modelo_controle import (
     construir_estado_controle,
     construir_estado_controle_sem_servico,
     marcar_erro_controle,
@@ -68,8 +68,8 @@ from tests.seguranca.fixtures_sysfs import (
 
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 SCRIPT_SERVICO = RAIZ_REPO / "scripts" / "instalar-servico.sh"
-TEMPLATE_SERVICE = RAIZ_REPO / "packaging" / "nitrofind.service.in"
-ARQUIVO_HW_PWM = RAIZ_REPO / "nitrofin" / "controle" / "hw_pwm.py"
+TEMPLATE_SERVICE = RAIZ_REPO / "packaging" / "asterd.service.in"
+ARQUIVO_HW_PWM = RAIZ_REPO / "aster" / "controle" / "hw_pwm.py"
 E_ROOT = os.geteuid() == 0
 
 
@@ -283,16 +283,16 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
 
     def test_2a_rodada_queda_daemon_sinais_e_restore_auto(self) -> None:
         """Cenário 2: SIGTERM real no processo daemon + CLI --restore-auto devolvem pwmN_enable = 2."""
-        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="nitrofin-sock-") as sdir:
+        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="aster-sock-") as sdir:
             hwmon = _popular_sysfs_pwm(arvore, temp_cpu_mc=58000, temp_gpu_mc=52000)
-            sock_path = Path(sdir) / "nitrofind.sock"
+            sock_path = Path(sdir) / "asterd.sock"
 
             with subprocess.Popen(
                 [
                     sys.executable,
                     "-B",
                     "-m",
-                    "nitrofin.controle.daemon",
+                    "aster.controle.daemon",
                     "--sys-root",
                     str(arvore.raiz),
                     "--socket",
@@ -338,7 +338,7 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
                     sys.executable,
                     "-B",
                     "-m",
-                    "nitrofin.controle.daemon",
+                    "aster.controle.daemon",
                     "--sys-root",
                     str(arvore.raiz),
                     "--restore-auto",
@@ -415,14 +415,14 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
 
     def test_2a_rodada_socket_unix_0660_so_peercred_comandos_e_limite_4096(self) -> None:
         """Cenário 5: socket 0660 (nunca 0666), SO_PEERCRED, lista fechada e payload > 4096 bytes."""
-        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="nitrofin-sock-sec-") as sdir:
+        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="aster-sock-sec-") as sdir:
             _popular_sysfs_pwm(arvore)
             sock_dir = Path(sdir) / "run"
-            sock_path = sock_dir / "nitrofind.sock"
+            sock_path = sock_dir / "asterd.sock"
             ctrl = ControladorVentoinhas(arvore.raiz, permitir_fallback_cpu=False)
 
             # 1. Servidor sem UID/grupo autorizado -> SO_PEERCRED deve negar acesso (exceto root)
-            srv_negado = ServidorSocketNitrofind(
+            srv_negado = ServidorSocketAsterd(
                 sock_path,
                 ctrl,
                 grupos_autorizados=(),
@@ -448,7 +448,7 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
                 t1.join(timeout=3.0)
 
             # 2. Servidor autorizando apenas o UID de teste -> lista fechada + limite 4096 bytes
-            srv_ok = ServidorSocketNitrofind(
+            srv_ok = ServidorSocketAsterd(
                 sock_path,
                 ctrl,
                 grupos_autorizados=(),
@@ -512,9 +512,9 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
     def test_2a_rodada_instalador_servico_hardening_bloqueios_e_reversao(self) -> None:
         """Cenário 7: --prefix/--systemd-dir descartáveis, bloqueio /usr+/usr/local, ExecStopPost e 0 resíduos."""
         self.assertTrue(SCRIPT_SERVICO.is_file(), "scripts/instalar-servico.sh ausente.")
-        with TemporaryDirectory(prefix="nitrofin-srv-test-") as area:
+        with TemporaryDirectory(prefix="aster-srv-test-") as area:
             base = Path(area)
-            prefixo = base / "opt-nitrofin"
+            prefixo = base / "opt-aster"
             systemd_dir = base / "systemd-system"
             env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -562,8 +562,8 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
                 msg=f"Instalação descartável do serviço falhou: {instalar.stderr}\n{instalar.stdout}",
             )
 
-            unit = systemd_dir / "nitrofind.service"
-            self.assertTrue(unit.is_file(), msg="Unit nitrofind.service não foi gerada no systemd-dir.")
+            unit = systemd_dir / "asterd.service"
+            self.assertTrue(unit.is_file(), msg="Unit asterd.service não foi gerada no systemd-dir.")
             conteudo_unit = unit.read_text(encoding="utf-8")
             self.assertIn("ExecStopPost=", conteudo_unit)
             self.assertIn("--restore-auto", conteudo_unit)
@@ -573,7 +573,7 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
                 "PrivateTmp=yes",
                 "ProtectHome=yes",
                 "ReadWritePaths=",
-                "RuntimeDirectory=nitrofin",
+                "RuntimeDirectory=aster",
                 "RuntimeDirectoryMode=0750",
                 "UMask=0007",
                 "CapabilityBoundingSet=",
@@ -616,11 +616,11 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
     @unittest.skipIf(E_ROOT, "Permissão 0444 em pwm1_enable é ignorada quando executado como root.")
     def test_regressao_bloq01_restore_auto_propaga_falha_hardware_e_nao_finge_auto(self) -> None:
         """C2-BLOQ-01: restore_auto via socket NÃO pode retornar ok=True / modo='auto' se a escrita falhar."""
-        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="nitrofin-b01-") as sdir:
+        with ArvoreSysfsFicticia() as arvore, TemporaryDirectory(prefix="aster-b01-") as sdir:
             hwmon = _popular_sysfs_pwm(arvore, temp_cpu_mc=60000, temp_gpu_mc=55000)
-            sock_path = Path(sdir) / "nitrofind.sock"
+            sock_path = Path(sdir) / "asterd.sock"
             ctrl = ControladorVentoinhas(arvore.raiz, permitir_fallback_cpu=False)
-            srv = ServidorSocketNitrofind(
+            srv = ServidorSocketAsterd(
                 sock_path,
                 ctrl,
                 grupos_autorizados=(),
@@ -676,7 +676,7 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
     def test_regressao_bloq03_hw_pwm_usa_o_nofollow_sem_o_creat_na_escrita(self) -> None:
         """C2-BLOQ-03: hw_pwm.py deve abrir destino com O_WRONLY | O_NOFOLLOW + fstat (sem open('w')/O_CREAT)."""
         codigo = ARQUIVO_HW_PWM.read_text(encoding="utf-8")
-        arvore = ast.parse(codigo, filename="nitrofin/controle/hw_pwm.py")
+        arvore = ast.parse(codigo, filename="aster/controle/hw_pwm.py")
 
         tem_o_nofollow = any(
             isinstance(no, ast.Attribute) and no.attr == "O_NOFOLLOW" for no in ast.walk(arvore)
@@ -699,7 +699,7 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
         )
 
     def test_regressao_bloq04_unit_systemd_define_group_para_acesso_ao_socket_0660(self) -> None:
-        """C2-BLOQ-04: nitrofind.service.in precisa definir Group= para que /run/nitrofin (0750) e socket (0660) sejam acessíveis ao grupo autorizado."""
+        """C2-BLOQ-04: asterd.service.in precisa definir Group= para que /run/aster (0750) e socket (0660) sejam acessíveis ao grupo autorizado."""
         conteudo = TEMPLATE_SERVICE.read_text(encoding="utf-8")
         linhas_group = [
             linha.strip()
@@ -709,7 +709,7 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
         self.assertTrue(
             bool(linhas_group),
             msg=(
-                "C2-BLOQ-04: packaging/nitrofind.service.in não define Group= não-root; "
+                "C2-BLOQ-04: packaging/asterd.service.in não define Group= não-root; "
                 "com RuntimeDirectoryMode=0750 e socket 0660, usuários de wheel/nitrofin receberão EACCES."
             ),
         )

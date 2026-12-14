@@ -7,15 +7,15 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from nitrofin.adaptador import (
+from aster.adaptador import (
     DadosDBusPowerProfiles,
     LeitorTuneD,
     ProvedorAcerLinux,
     ResultadoComando,
     avaliar_conflito_perfis,
 )
-from nitrofin.adaptador.tuned import _executar_comando_seguro
-from nitrofin.contrato import EstadoEnergiaSistema, EstadoPerfilTermico
+from aster.adaptador.tuned import _executar_comando_seguro
+from aster.contrato import EstadoEnergiaSistema, EstadoPerfilTermico
 
 
 class TesteAdaptadorTuneD(unittest.TestCase):

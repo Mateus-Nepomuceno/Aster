@@ -2,12 +2,12 @@
 
 Garante, por inspeção AST e execução isolada sobre árvore somente leitura, que:
 - Todos os módulos de diagnóstico, leitura, contrato, fixtures e UI permanecem
-  100% somente leitura (`diagnostico/`, `nitrofin/adaptador/`, `nitrofin/ui/`,
-  `nitrofin/contrato.py`, `nitrofin/ficticio.py`, `nitrofin/controle_contrato.py`,
-  `nitrofin/controle_ficticio.py`, `nitrofin/controle/curva.py`,
-  `nitrofin/controle/cliente.py`);
+  100% somente leitura (`diagnostico/`, `aster/adaptador/`, `aster/ui/`,
+  `aster/contrato.py`, `aster/ficticio.py`, `aster/controle_contrato.py`,
+  `aster/controle_ficticio.py`, `aster/controle/curva.py`,
+  `aster/controle/cliente.py`);
 - A escrita de arquivos em Python no Ciclo 2 é permitida EXCLUSIVAMENTE no
-  módulo isolado `nitrofin/controle/hw_pwm.py` (com `nitrofin/controle/daemon.py`
+  módulo isolado `aster/controle/hw_pwm.py` (com `aster/controle/daemon.py`
   restrito apenas ao ciclo de vida do socket Unix, sem escrita em `/sys` ou arquivos);
 - Todo o repositório proíbe acesso direto ao controlador embarcado (`/dev/port`,
   `ec_sys`, `/sys/kernel/debug/ec`), carregamento de `linuwu_sense`, alteração de
@@ -23,19 +23,19 @@ from pathlib import Path
 import re
 import unittest
 
-from diagnostico.nitrofin import diagnostico
+from diagnostico.aster import diagnostico
 from tests.seguranca.fixtures_sysfs import ArvoreSysfsFicticia
 
 RAIZ_REPO = Path(__file__).resolve().parents[2]
-PASTAS_PRODUCAO_PY = ("nitrofin", "diagnostico")
+PASTAS_PRODUCAO_PY = ("aster", "nitrofin", "diagnostico")
 PASTAS_SCRIPTS = ("scripts", "packaging")
 
 # Único módulo Python autorizado a escrever em sysfs (whitelisted `pwm*` do `acer_wmi`).
-MODULOS_PY_ESCRITA_HW_PERMITIDOS = frozenset({"nitrofin/controle/hw_pwm.py"})
+MODULOS_PY_ESCRITA_HW_PERMITIDOS = frozenset({"aster/controle/hw_pwm.py"})
 
 # Módulo daemon autorizado apenas a gerenciar ciclo de vida de socket (mkdir/unlink/chmod restrito),
 # nunca a gravar arquivos de dados ou escrever diretamente em /sys.
-MODULOS_PY_GERENCIA_SOCKET_PERMITIDOS = frozenset({"nitrofin/controle/daemon.py"})
+MODULOS_PY_GERENCIA_SOCKET_PERMITIDOS = frozenset({"aster/controle/daemon.py"})
 
 METODOS_ESCRITA_DADOS_PATH = {
     "write_text",
@@ -368,11 +368,12 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
         arquivos = _arquivos_python_producao()
         nomes = {str(p.relative_to(RAIZ_REPO)) for p in arquivos}
         for obrigatorio in (
-            "nitrofin/contrato.py",
-            "nitrofin/ficticio.py",
-            "nitrofin/controle_contrato.py",
-            "nitrofin/controle_ficticio.py",
-            "diagnostico/nitrofin.py",
+            "aster/contrato.py",
+            "aster/ficticio.py",
+            "aster/controle_contrato.py",
+            "aster/controle_ficticio.py",
+            "diagnostico/aster.py",
+            "nitrofin/__init__.py",
         ):
             self.assertIn(obrigatorio, nomes)
 
@@ -399,21 +400,21 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
 
         amostra_world = "\n".join(
             [
-                'os.chmod("/run/nitrofin/nitrofind.sock", 0o666)',
-                'Path("/run/nitrofin").mkdir(mode=0o777)',
+                'os.chmod("/run/aster/asterd.sock", 0o666)',
+                'Path("/run/aster").mkdir(mode=0o777)',
                 "flag = stat.S_IWOTH",
             ]
         )
         achados_world = _auditar_ast_permissoes_world_writable(amostra_world, "world.py")
         self.assertEqual(len(achados_world), 3, msg=f"Esperado 3 violações world-writable: {achados_world}")
 
-        for linha_ok in ("chmod 0755 /opt/nitrofin", "chmod 0660 /run/nitrofin/s", "chmod u+w arquivo"):
+        for linha_ok in ("chmod 0755 /opt/aster", "chmod 0660 /run/aster/s", "chmod u+w arquivo"):
             self.assertIsNone(REGEX_WORLD_WRITABLE_SCRIPT.search(linha_ok))
-        for linha_ruim in ("chmod 0666 /run/nitrofin/s", "chmod 777 /opt/x", "chmod o+w arq", "SocketMode=0666"):
+        for linha_ruim in ("chmod 0666 /run/aster/s", "chmod 777 /opt/x", "chmod o+w arq", "SocketMode=0666"):
             self.assertIsNotNone(REGEX_WORLD_WRITABLE_SCRIPT.search(linha_ruim))
 
     def test_ast_escrita_segregada_apenas_em_hw_pwm(self) -> None:
-        """Proíbe escrita em todos os módulos exceto `nitrofin/controle/hw_pwm.py`."""
+        """Proíbe escrita em todos os módulos exceto `aster/controle/hw_pwm.py`."""
         violacoes: list[str] = []
         for arquivo in _arquivos_python_producao():
             rel = str(arquivo.relative_to(RAIZ_REPO))
@@ -504,7 +505,7 @@ class TestePoliticaSomenteLeitura(unittest.TestCase):
             rel = str(arquivo.relative_to(RAIZ_REPO))
             e_artefato_servico = rel in (
                 "scripts/instalar-servico.sh",
-                "packaging/nitrofind.service.in",
+                "packaging/asterd.service.in",
             )
             for idx, linha in enumerate(
                 arquivo.read_text(encoding="utf-8", errors="replace").splitlines(),

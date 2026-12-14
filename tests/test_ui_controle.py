@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import unittest
 
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     CURVAS_PADRAO,
     AcessoNegadoControle,
     ComandoInvalidoControle,
     EstadoControleVentoinhas,
     ServicoIndisponivel,
 )
-from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
-from nitrofin.ficticio import ProvedorFicticio
-from nitrofin.ui.__main__ import criar_parser, resolver_cliente_controle
-from nitrofin.ui.modelo_controle import (
+from aster.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
+from aster.ficticio import ProvedorFicticio
+from aster.ui.__main__ import criar_parser, resolver_cliente_controle
+from aster.ui.modelo_controle import (
     construir_estado_controle,
     construir_estado_controle_sem_servico,
     marcar_erro_controle,
@@ -150,8 +150,8 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         gi.require_version("Adw", "1")
         from gi.repository import Adw, Gtk
 
-        from nitrofin import APP_ID
-        from nitrofin.ui.app import AplicacaoNitrofin
+        from aster import APP_ID
+        from aster.ui.app import AplicacaoNitrofin
 
         cls.Gtk = Gtk
         cls.Adw = Adw
@@ -166,7 +166,7 @@ class TesteJanelaControleGtkAdwaita(unittest.TestCase):
         cls.app.register(None)
 
     def _criar_janela(self, cliente_controle):
-        from nitrofin.ui.janela import JanelaNitrofin
+        from aster.ui.janela import JanelaNitrofin
 
         return JanelaNitrofin(
             application=self.app,
