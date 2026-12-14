@@ -267,6 +267,21 @@ sys.stdout.write(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@
 ' "$REPO_ROOT/packaging/asterd.service.in" "$BINDIR"
 }
 
+# Compatibilidade estrita com a unit Aster publicada antes do suporte ao
+# platform_profile. A única diferença admitida é a ausência desse caminho.
+renderizar_unit_aster_anterior() {
+    python3 -B -c '
+import pathlib, sys
+src, bindir = sys.argv[1], sys.argv[2]
+texto = pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir)
+atual = "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster -/sys/firmware/acpi/platform_profile"
+anterior = "ReadWritePaths=/sys/devices/platform/acer-wmi /run/aster"
+if texto.count(atual) != 1:
+    raise SystemExit("template Aster atual inesperado")
+sys.stdout.write(texto.replace(atual, anterior))
+' "$REPO_ROOT/packaging/asterd.service.in" "$BINDIR"
+}
+
 restaurar_habilitacao_systemd() {
     local unidade="$1" habilitado="$2" estado
     estado=$("$SYSTEMCTL_BIN" is-enabled "$unidade" 2>/dev/null) || true
@@ -638,7 +653,8 @@ validar_instalacao_aster_existente() {
        ! cmp -s "$MANIFEST" <(printf '%s\n' "$BIN_DAEMON" "$UNIT_FILE" "$LIBDIR") || \
        [ ! -f "$BIN_DAEMON" ] || [ ! -x "$BIN_DAEMON" ] || [ ! -f "$UNIT_FILE" ] || [ ! -d "$LIBDIR/aster" ] || \
        ! validar_arvore_sem_symlinks "$LIBDIR/aster" "bibliotecas Aster" "$EXIGIR_ROOT" || \
-       ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster); then
+       { ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster) && \
+         ! cmp -s "$UNIT_FILE" <(renderizar_unit_aster_anterior); }; then
         echo "Erro: instalação Aster existente incompleta ou divergente; arquivos preservados." >&2
         return 1
     fi
