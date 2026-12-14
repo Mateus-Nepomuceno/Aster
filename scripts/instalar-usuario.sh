@@ -6,6 +6,8 @@
 #   ./scripts/instalar-usuario.sh --update [--prefix DIR]
 #   ./scripts/instalar-usuario.sh --uninstall [--prefix DIR]
 #   ./scripts/instalar-usuario.sh --dry-run [--prefix DIR]
+#   ./scripts/instalar-usuario.sh --enable-nitrosense-shortcut [--prefix DIR]
+#   ./scripts/instalar-usuario.sh --disable-nitrosense-shortcut [--prefix DIR]
 #
 # Regras de segurança (Bluefin LTS 10):
 # - Não exige root e recusa execução como root (UID 0).
@@ -17,6 +19,7 @@ set -euo pipefail
 APP_ID="io.github.mateusnepomuceno.Nitrofin"
 ACTION="install"
 DRY_RUN=0
+HOTKEY_ACTION=""
 # Padrão segue hierarquia ~/.local (bin/, lib/nitrofin/, share/...)
 PREFIX="${HOME}/.local"
 
@@ -29,6 +32,8 @@ Opções:
   --update       Atualiza uma instalação existente mantendo a remoção limpa
   --uninstall    Remove completamente os arquivos instalados pelo manifesto
   --dry-run      Mostra as operações sem alterar nenhum arquivo
+  --enable-nitrosense-shortcut   Registra XF86Launch1 como atalho do Nitrofin no GNOME
+  --disable-nitrosense-shortcut  Remove somente o atalho registrado pelo Nitrofin
   -h, --help     Exibe esta ajuda
 EOF
 }
@@ -52,6 +57,12 @@ while [ $# -gt 0 ]; do
         --dry-run)
             DRY_RUN=1
             ;;
+        --enable-nitrosense-shortcut)
+            HOTKEY_ACTION="enable"
+            ;;
+        --disable-nitrosense-shortcut)
+            HOTKEY_ACTION="disable"
+            ;;
         -h|--help)
             usage
             exit 0
@@ -67,6 +78,11 @@ done
 if [ "$(id -u)" -eq 0 ]; then
     echo "Erro: este instalador opera apenas em modo usuário (sem root)." >&2
     exit 1
+fi
+
+if [ -n "$HOTKEY_ACTION" ] && [ "$ACTION" != "install" ]; then
+    echo "Erro: opção de atalho não pode ser combinada com --update ou --uninstall." >&2
+    exit 2
 fi
 
 # Normaliza caminho para impedir gravação na árvore do sistema
@@ -92,13 +108,44 @@ DESKTOP_FILE="$APPDIR/$APP_ID.desktop"
 ICON_FILE="$ICONDIR/$APP_ID.svg"
 BIN_UI="$BINDIR/nitrofin"
 BIN_DIAG="$BINDIR/nitrofin-diag"
+HOTKEY_TOOL="$STATEDIR/atalho-gnome.py"
+HOTKEY_MARKER="$STATEDIR/nitrosense-hotkey-enabled"
+
+if [ -n "$HOTKEY_ACTION" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] Atalho NitroSense: $HOTKEY_ACTION (XF86Launch1) em $RESOLVED_PREFIX"
+        exit 0
+    fi
+    if [ ! -x "$BIN_UI" ] || [ ! -f "$HOTKEY_TOOL" ]; then
+        echo "Erro: instale o Nitrofin neste prefixo antes de configurar o atalho." >&2
+        exit 1
+    fi
+    python3 -B "$HOTKEY_TOOL" "$HOTKEY_ACTION" "$BIN_UI" "$HOTKEY_MARKER"
+    if [ "$HOTKEY_ACTION" = "disable" ]; then
+        rm -f "$HOTKEY_MARKER"
+    fi
+    exit 0
+fi
 
 if [ "$ACTION" = "uninstall" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "[dry-run] Removeria: $BIN_UI $BIN_DIAG $DESKTOP_FILE $ICON_FILE $LIBDIR $STATEDIR"
+        if [ -f "$HOTKEY_MARKER" ]; then
+            echo "[dry-run] Também removeria o atalho Nitrofin XF86Launch1, se a entrada não tiver sido editada."
+        fi
         exit 0
     fi
-    rm -f "$BIN_UI" "$BIN_DIAG" "$DESKTOP_FILE" "$ICON_FILE" "$MANIFEST"
+    # O helper só remove o binding Nitrofin se nome, comando e tecla ainda
+    # corresponderem ao que ele registrou. Se o usuário o editou, aborta e
+    # preserva a instalação para evitar apagar uma configuração alheia.
+    if [ -f "$HOTKEY_MARKER" ]; then
+        if [ ! -f "$HOTKEY_TOOL" ] || [ ! -x "$BIN_UI" ]; then
+            echo "Erro: atalho Nitrofin marcado, mas o helper ou launcher está ausente; instalação preservada." >&2
+            exit 1
+        fi
+        python3 -B "$HOTKEY_TOOL" disable "$BIN_UI" "$HOTKEY_MARKER"
+    fi
+    rm -f "$BIN_UI" "$BIN_DIAG" "$DESKTOP_FILE" "$ICON_FILE" "$HOTKEY_TOOL" "$HOTKEY_MARKER" "$MANIFEST"
     rm -rf "$LIBDIR"
     if [ -d "$APPDIR" ]; then
         if [ -z "$(find "$APPDIR" -maxdepth 1 -name '*.desktop' 2>/dev/null)" ]; then
@@ -145,6 +192,8 @@ mkdir -p "$LIBDIR" "$BINDIR" "$APPDIR" "$ICONDIR" "$STATEDIR"
 rm -rf "$LIBDIR/nitrofin" "$LIBDIR/diagnostico"
 cp -r "$REPO_ROOT/nitrofin" "$LIBDIR/nitrofin"
 cp -r "$REPO_ROOT/diagnostico" "$LIBDIR/diagnostico"
+cp "$REPO_ROOT/scripts/atalho-gnome.py" "$HOTKEY_TOOL"
+chmod 0644 "$HOTKEY_TOOL"
 find "$LIBDIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
 cat > "$BIN_DIAG" <<EOF
@@ -183,6 +232,8 @@ $BIN_UI
 $BIN_DIAG
 $DESKTOP_FILE
 $ICON_FILE
+$HOTKEY_TOOL
+$HOTKEY_MARKER
 $LIBDIR
 EOF
 
