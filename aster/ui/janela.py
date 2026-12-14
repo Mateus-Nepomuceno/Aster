@@ -1668,7 +1668,7 @@ class JanelaAster(Adw.ApplicationWindow):
             self.cartoes_sensor.append(cartao)
 
     @staticmethod
-    def _desenhar_arco(area, contexto, largura: int, altura: int, temperatura: float | None) -> None:
+    def _desenhar_arco(area, contexto, largura: int, altura: int, temperatura: float | None = None) -> None:
         cx = largura / 2
         cy = min(80.0, altura * 0.58)
         # As pontas ficam 40° abaixo do eixo horizontal.
