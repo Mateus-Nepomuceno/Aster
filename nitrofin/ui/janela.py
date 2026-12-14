@@ -715,7 +715,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
             self.spinner_inicio_servico.stop()
             self.spinner_inicio_servico.set_visible(False)
         if self.linha_controle_inativo is not None:
-            self.linha_controle_inativo.set_title("Serviço ativo, mas sem permissão de leitura")
+            self.linha_controle_inativo.set_title("Status do serviço não confirmado")
             self.linha_controle_inativo.set_subtitle(
                 "O Nitrofin não conseguiu confirmar o status do serviço. Os controles permanecem "
                 "desabilitados até que a permissão do socket seja corrigida."
