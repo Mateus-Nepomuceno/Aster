@@ -18,13 +18,14 @@ classifiers = [
 
 [project.scripts]
 aster-diag = "diagnostico.aster:main"
-# Compatibilidade de linha de comando durante o rebrand.
-nitrofin-diag = "diagnostico.nitrofin:main"
+# Alias temporário do comando antigo; executa o diagnóstico Aster.
+nitrofin-diag = "diagnostico.aster:main"
 
 [project.gui-scripts]
 aster = "aster.ui.__main__:main"
-# A UI interna mantém os imports antigos até a entrega de Elisa.
-nitrofin = "nitrofin.ui.__main__:main"
+# Alias temporário do executável antigo; o pacote shim continua disponível.
+nitrofin = "aster.ui.__main__:main"
 
 [tool.setuptools.packages.find]
+# `nitrofin*` contém apenas o shim legado de importação.
 include = ["aster*", "nitrofin*", "diagnostico*"]
