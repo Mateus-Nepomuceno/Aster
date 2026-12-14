@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 from aster.controle import (
     ClienteControleSocket,
@@ -100,6 +101,8 @@ class TesteDaemonUnixSocket(unittest.TestCase):
             cliente = ClienteControleSocket()
             self.assertIsInstance(cliente, ProtocoloClienteControle)
             self.assertTrue(cliente.disponivel())
+            with self.assertRaises(ComandoInvalidoControle):
+                cliente.definir_perfil_termico("performance")
 
             st0 = cliente.obter_status()
             self.assertTrue(st0.servico_ativo)
@@ -142,6 +145,41 @@ class TesteDaemonUnixSocket(unittest.TestCase):
                 os.environ.pop("ASTER_SOCKET", None)
             else:
                 os.environ["ASTER_SOCKET"] = anterior
+
+    def test_rpc_perfil_exige_servico_real_e_automatico(self) -> None:
+        from aster.controle_contrato import EstadoControleVentoinhas
+
+        controlador = Mock()
+        controlador.sys_root = self.sys_root
+        controlador.origem = "real"
+        controlador.obter_status.return_value = EstadoControleVentoinhas(
+            servico_ativo=True, origem="real", modo="auto", ultimo_evento="ok"
+        )
+        servidor = ServidorSocketAsterd(self.socket_path, controlador)
+        servidor.controlador_perfil = Mock()
+        resposta = servidor._processar_requisicao(
+            {"cmd": "set_thermal_profile", "args": {"perfil": "performance"}}
+        )
+        self.assertTrue(resposta["ok"])
+        servidor.controlador_perfil.definir.assert_called_once_with("performance")
+
+        controlador.obter_status.return_value = EstadoControleVentoinhas(
+            servico_ativo=True, origem="real", modo="manual", ultimo_evento="manual"
+        )
+        servidor.controlador_perfil.reset_mock()
+        resposta = servidor._processar_requisicao(
+            {"cmd": "set_thermal_profile", "args": {"perfil": "performance"}}
+        )
+        self.assertFalse(resposta["ok"])
+        servidor.controlador_perfil.definir.assert_not_called()
+
+        controlador.origem = "simulado"
+        resposta = servidor._processar_requisicao(
+            {"cmd": "set_thermal_profile", "args": {"perfil": "performance"}}
+        )
+        self.assertFalse(resposta["ok"])
+        self.assertIn("simulado", resposta["erro"])
+
 
     @unittest.skipIf(os.geteuid() == 0, "Teste de rejeição SO_PEERCRED exige usuário não-root.")
     def test_so_peercred_bloqueia_usuario_sem_grupo_autorizado(self) -> None:
