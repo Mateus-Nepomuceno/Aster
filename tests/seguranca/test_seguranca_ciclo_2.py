@@ -627,7 +627,17 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
                 uids_autorizados=(os.geteuid(),),
                 intervalo_ciclo_s=5.0,
             )
-            t = threading.Thread(target=srv.servir_para_sempre, daemon=True)
+            falhas_thread: list[ErroControle] = []
+
+            def servir_e_capturar_erro() -> None:
+                try:
+                    srv.servir_para_sempre()
+                except ErroControle as exc:
+                    # A restauração falha intencionalmente neste fixture; capture a
+                    # exceção esperada para que não pareça uma falha não tratada da thread.
+                    falhas_thread.append(exc)
+
+            t = threading.Thread(target=servir_e_capturar_erro, daemon=True)
             t.start()
             try:
                 self.assertTrue(srv.aguardar_pronto(3.0))
@@ -648,6 +658,9 @@ class TesteRegressoesBloqueantesFase2A(unittest.TestCase):
             finally:
                 srv.parar()
                 t.join(timeout=3.0)
+            self.assertFalse(t.is_alive(), "Thread do daemon não encerrou após falha de restore-auto.")
+            self.assertEqual(len(falhas_thread), 1, "A falha esperada de restore-auto não foi propagada pela thread.")
+            self.assertIn("Falha parcial ao restaurar modo automático", str(falhas_thread[0]))
 
     @unittest.skipIf(E_ROOT, "Permissão 0444 em pwm2_enable é ignorada quando executado como root.")
     def test_regressao_bloq02_falha_parcial_manual_nao_dessincroniza_nem_deixa_pwm_preso(self) -> None:

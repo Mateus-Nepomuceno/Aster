@@ -27,6 +27,7 @@ from aster.controle import (
 from aster.controle_contrato import (
     AcessoNegadoControle,
     ComandoInvalidoControle,
+    ErroControle,
     ProtocoloClienteControle,
     ServicoIndisponivel,
 )
@@ -280,6 +281,24 @@ class TesteDaemonUnixSocket(unittest.TestCase):
         with patch("aster.controle.daemon.ControladorPwmAcer.aplicar_automatico", return_value=falso_res):
             rc = daemon_main(["--sys-root", str(self.sys_root), "--restore-auto"])
         self.assertEqual(rc, 1)
+
+    def test_daemon_main_retorna_1_sem_traceback_se_restore_no_shutdown_falhar(self) -> None:
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from aster.controle.daemon import main as daemon_main
+
+        stderr = StringIO()
+        with patch(
+            "aster.controle.daemon.ServidorSocketAsterd.servir_para_sempre",
+            side_effect=ErroControle("Falha simulada ao restaurar automático no shutdown."),
+        ), redirect_stderr(stderr):
+            rc = daemon_main(["--sys-root", str(self.sys_root), "--socket", str(self.socket_path)])
+
+        self.assertEqual(rc, 1)
+        self.assertIn("falha no serviço ou na restauração ao encerrar", stderr.getvalue())
+        self.assertIn("Falha simulada ao restaurar automático", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
 
 if __name__ == "__main__":

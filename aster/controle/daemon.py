@@ -972,6 +972,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     sinal_anterior_int = signal.signal(signal.SIGINT, _tratar_sinal)
     try:
         servidor.servir_para_sempre()
+    except ErroControle as exc:
+        print(f"asterd: falha no serviço ou na restauração ao encerrar: {exc}", file=sys.stderr)
+        return 1
     finally:
         signal.signal(signal.SIGTERM, sinal_anterior_term)
         signal.signal(signal.SIGINT, sinal_anterior_int)
