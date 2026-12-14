@@ -32,6 +32,10 @@ python3 -B -m aster.ui --simulado gpu_suspensa
 
 Dados simulados são identificados na tela. A GPU suspensa e sensores ausentes aparecem como indisponíveis, sem leituras inventadas. O histórico usa somente amostras reais da sessão atual.
 
+## Prévia do painel
+
+![Aster em tema escuro, com perfil térmico, temperaturas, ventoinhas, histórico e estado do notebook](docs/images/painel-aster.png)
+
 ## Controle de ventoinhas
 
 O painel solicita somente `StartUnit("asterd.service", "fail")`, depois de confirmar telemetria térmica real, válida e recente. A chamada permite autorização interativa; o próprio systemd consulta Polkit com os detalhes da unit e do verbo. As regras Polkit instaladas no sistema decidem a autorização efetiva: esses detalhes identificam a solicitação, mas não restringem sozinhos a política do sistema. O serviço não é habilitado no boot. Se a autorização demorar e a telemetria expirar, o serviço pode iniciar em modo automático; o painel mantém os controles bloqueados até uma nova leitura térmica válida e status real confirmado. Simulações, erros e leituras expiradas não habilitam controles. Fechar o painel não para o serviço.
