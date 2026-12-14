@@ -35,18 +35,25 @@ def coletar_estado(
 
 def conectar_socket(
     provedor: ProvedorLeitura | None = None,
+    *,
+    exigir_telemetria: bool = True,
 ) -> tuple[SnapshotSistema | None, ProtocoloClienteControle | None, EstadoControleVentoinhas | None, Exception | None]:
     """Conecta ao socket sem bloquear GTK; qualquer status incerto é reportado."""
     from aster.controle import ClienteControleSocket
 
     snapshot = None
     if provedor is not None:
-        snapshot = provedor.coletar_snapshot()
-        estado = construir_estado_painel(snapshot)
-        if not telemetria_termica_valida(estado):
-            raise RuntimeError(
-                "Inicialização bloqueada: é necessária uma temperatura real, válida e recente de CPU ou GPU."
-            )
+        try:
+            snapshot = provedor.coletar_snapshot()
+        except Exception:
+            if exigir_telemetria:
+                raise
+        if snapshot is not None:
+            estado = construir_estado_painel(snapshot)
+            if exigir_telemetria and not telemetria_termica_valida(estado):
+                raise RuntimeError(
+                    "Inicialização bloqueada: é necessária uma temperatura real, válida e recente de CPU ou GPU."
+                )
 
     cliente = ClienteControleSocket(timeout=0.25)
     try:
@@ -57,20 +64,16 @@ def conectar_socket(
         return snapshot, cliente, None, exc
 
 
-def inicio_pos_autorizacao_permitido(
-    autorizado: bool,
+def controles_asterd_permitidos(
     telemetria_valida: bool,
     status: EstadoControleVentoinhas | None,
 ) -> bool:
-    """Gate puro aplicado depois da autorização interativa e antes de StartUnit.
-
-    `status=None` significa que o socket não está disponível (o serviço não
-    confirmou atividade); quando existe status, ele precisa ser real e inativo.
-    """
+    """Gate puro: somente telemetria fresca e status real ativo habilitam controle."""
+    if not telemetria_valida or status is None or status.origem != "real" or not status.servico_ativo:
+        return False
+    estado_ui = construir_estado_controle(status)
     return bool(
-        autorizado
-        and telemetria_valida
-        and (status is None or (status.origem == "real" and not status.servico_ativo))
+        estado_ui.estado_confirmado and estado_ui.controles_habilitados
     )
 
 

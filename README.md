@@ -20,9 +20,9 @@ Dados simulados são identificados na tela. A GPU suspensa e sensores ausentes a
 
 ## Controle de ventoinhas
 
-O painel pode solicitar o início pontual de `asterd.service` quando há telemetria térmica real, válida e recente. A autenticação Polkit pode ficar pendente; depois da resposta, o painel coleta telemetria e estado do serviço novamente antes de enviar `StartUnit` sem prompt interativo. O serviço não é habilitado no boot. A pré-autorização usa a ação geral `org.freedesktop.systemd1.manage-units` sem detalhes fornecidos pelo aplicativo; o próprio systemd acrescenta `unit` e `verb` ao pedido real de início. Isso não substitui nem restringe as regras Polkit instaladas localmente. O código do Aster só solicita `asterd.service`; erros, simulações e leituras expiradas mantêm o painel em modo somente leitura. A recusa de autorização também preserva esse modo.
+O painel solicita somente `StartUnit("asterd.service", "fail")`, depois de confirmar telemetria térmica real, válida e recente. A chamada permite autorização interativa; o próprio systemd consulta Polkit com os detalhes da unit e do verbo. As regras Polkit instaladas no sistema decidem a autorização efetiva: esses detalhes identificam a solicitação, mas não restringem sozinhos a política do sistema. O serviço não é habilitado no boot. Se a autorização demorar e a telemetria expirar, o serviço pode iniciar em modo automático; o painel mantém os controles bloqueados até uma nova leitura térmica válida e status real confirmado. Simulações, erros e leituras expiradas não habilitam controles. Fechar o painel não para o serviço.
 
-Quando o serviço está ativo, controles de ventoinhas usam o contrato de segurança de `asterd`. Fechar a janela não para o serviço. Consulte [a documentação de segurança](docs/validacao-ciclo-2.md) antes de operar o controle.
+Quando o serviço está ativo, controles de ventoinhas usam o contrato de segurança de `asterd`. Consulte [a documentação de segurança](docs/validacao-ciclo-2.md) antes de operar o controle.
 
 ## Instalação e suporte
 

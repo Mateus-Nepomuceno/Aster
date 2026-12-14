@@ -43,8 +43,8 @@ from aster.ui.tarefas import (
     ResultadoColeta,
     coletar_estado,
     conectar_socket,
+    controles_asterd_permitidos,
     executar_acao_validada,
-    inicio_pos_autorizacao_permitido,
 )
 
 ASSETS_DIR = Path(__file__).with_name("assets")
@@ -115,8 +115,8 @@ class JanelaAster(Adw.ApplicationWindow):
         self._timer_validade_id: int | None = None
         self._timer_historico_id: int | None = None
         self._cancelamento_inicio_servico = None
-        self._conexao_autorizada_inicio = None
         self._limite_espera_socket_us: int | None = None
+        self._servico_ativo_aguardando_telemetria = False
         self._linhas_sensores: list[Adw.ActionRow] = []
         self._linhas_ventoinhas: list[Adw.ActionRow] = []
         self._linhas_avisos: list[Adw.ActionRow] = []
@@ -531,8 +531,8 @@ class JanelaAster(Adw.ApplicationWindow):
             )
             if self.iniciar_servico_ao_abrir:
                 self.linha_controle_inativo.set_subtitle(
-                    "O systemd pode pedir autorização para gerenciar unidades. Depois da resposta, "
-                    "o Aster revalida a telemetria e solicita somente o início de asterd.service."
+                    "O Aster solicita somente o início de asterd.service. O systemd pode pedir autorização; "
+                    "controles aguardam telemetria recente e status real confirmado."
                 )
             self.spinner_inicio_servico = Gtk.Spinner()
             self.spinner_inicio_servico.set_visible(False)
@@ -920,115 +920,35 @@ class JanelaAster(Adw.ApplicationWindow):
             elif status.servico_ativo:
                 self._ativar_cliente_controle(cliente, status)
             else:
-                self._solicitar_autorizacao_systemd()
+                self._solicitar_inicio_systemd()
             return GLib.SOURCE_REMOVE
         if not telemetria_termica_valida(self.estado_atual):
             self._falha_inicio_servico(
                 "A telemetria expirou durante a validação; nenhuma solicitação foi enviada."
             )
             return GLib.SOURCE_REMOVE
-        self._solicitar_autorizacao_systemd()
+        self._solicitar_inicio_systemd()
         return GLib.SOURCE_REMOVE
 
-    def _solicitar_autorizacao_systemd(self) -> None:
+    def _solicitar_inicio_systemd(self) -> None:
         if not telemetria_termica_valida(self.estado_atual):
             self._falha_inicio_servico(
-                "A autorização foi bloqueada porque não há leitura térmica real recente."
+                "O início foi bloqueado porque não há leitura térmica real recente."
             )
             return
-        try:
-            from aster.ui.servico_systemd import solicitar_autorizacao_inicio
-
-            self._cancelamento_inicio_servico = solicitar_autorizacao_inicio(
-                self._ao_resultado_autorizacao_inicio
-            )
-        except Exception:
-            self._falha_inicio_servico(
-                "Não foi possível solicitar autorização ao systemd. O painel permanece somente leitura."
-            )
-
-    def _ao_resultado_autorizacao_inicio(
-        self,
-        conexao,
-        sucesso: bool,
-        mensagem: str | None,
-    ) -> None:
-        self._cancelamento_inicio_servico = None
-        if self._encerrando:
-            return
-        if not sucesso or conexao is None:
-            self._falha_inicio_servico(
-                mensagem or "A autorização não foi confirmada; o painel permanece somente leitura."
-            )
-            return
-        # A autenticação pode levar mais que o prazo térmico. Não inicie aqui:
-        # colete telemetria e status novamente antes da chamada sem prompt.
-        self._conexao_autorizada_inicio = conexao
-        self._executar_worker(
-            partial(conectar_socket, self.provedor),
-            self._ao_revalidar_inicio_autorizado,
-        )
-
-    def _ao_revalidar_inicio_autorizado(self, dados, erro: Exception | None) -> bool:
-        self._backend_pendente = False
-        if self._encerrando:
-            self._conexao_autorizada_inicio = None
-            return GLib.SOURCE_REMOVE
-        if erro is not None or dados is None:
-            self._conexao_autorizada_inicio = None
-            self._falha_inicio_servico(str(erro or "Falha ao revalidar telemetria e serviço."))
-            return GLib.SOURCE_REMOVE
-
-        snapshot, cliente, status, erro_status = dados
-        if snapshot is not None:
-            self._registrar_amostra_historico(snapshot)
-            self.aplicar_estado(construir_estado_painel(snapshot))
-        if erro_status is not None:
-            self._conexao_autorizada_inicio = None
-            self._falha_acesso_socket(str(erro_status))
-            return GLib.SOURCE_REMOVE
-        if cliente is not None and status is not None:
-            if status.origem != "real":
-                self._conexao_autorizada_inicio = None
-                self._falha_acesso_socket("O status retornado não é de um serviço real.")
-                return GLib.SOURCE_REMOVE
-            if status.servico_ativo:
-                self._conexao_autorizada_inicio = None
-                self._ativar_cliente_controle(cliente, status)
-                return GLib.SOURCE_REMOVE
-
-        if not inicio_pos_autorizacao_permitido(
-            True,
-            telemetria_termica_valida(self.estado_atual),
-            status,
-        ):
-            self._conexao_autorizada_inicio = None
-            self._falha_inicio_servico(
-                "A autorização foi obtida, mas telemetria ou estado do serviço expirou; nada foi iniciado."
-            )
-            return GLib.SOURCE_REMOVE
-
-        conexao = self._conexao_autorizada_inicio
-        if conexao is None:
-            self._falha_inicio_servico("A conexão de autorização expirou; nada foi iniciado.")
-            return GLib.SOURCE_REMOVE
         try:
             from aster.ui.servico_systemd import solicitar_inicio_asterd
 
             self._cancelamento_inicio_servico = solicitar_inicio_asterd(
-                conexao,
-                self._ao_resultado_inicio_servico,
+                self._ao_resultado_inicio_servico
             )
         except Exception:
-            self._conexao_autorizada_inicio = None
             self._falha_inicio_servico(
-                "Não foi possível enviar o início autorizado; o painel permanece somente leitura."
+                "Não foi possível solicitar o início ao systemd. O painel permanece somente leitura."
             )
-        return GLib.SOURCE_REMOVE
 
     def _ao_resultado_inicio_servico(self, sucesso: bool, mensagem: str | None) -> None:
         self._cancelamento_inicio_servico = None
-        self._conexao_autorizada_inicio = None
         if self._encerrando:
             return
         if not sucesso:
@@ -1045,7 +965,10 @@ class JanelaAster(Adw.ApplicationWindow):
         if self._backend_pendente:
             self._timer_socket_id = GLib.timeout_add(300, self._verificar_socket_servico)
             return GLib.SOURCE_REMOVE
-        self._executar_worker(conectar_socket, self._ao_receber_socket_servico)
+        self._executar_worker(
+            partial(conectar_socket, self.provedor, exigir_telemetria=False),
+            self._ao_receber_socket_servico,
+        )
         return GLib.SOURCE_REMOVE
 
     def _ao_receber_socket_servico(self, dados, erro: Exception | None) -> bool:
@@ -1053,20 +976,56 @@ class JanelaAster(Adw.ApplicationWindow):
         if self._encerrando:
             return GLib.SOURCE_REMOVE
         if erro is None and dados is not None:
-            _snapshot, cliente, status, erro_status = dados
+            snapshot, cliente, status, erro_status = dados
+            if snapshot is not None:
+                self._registrar_amostra_historico(snapshot)
+                self.aplicar_estado(construir_estado_painel(snapshot))
+            elif self.provedor is not None:
+                self.aplicar_estado(
+                    marcar_erro_coleta(
+                        self.estado_atual,
+                        "A telemetria não pôde ser atualizada após o início do serviço.",
+                    )
+                )
             if erro_status is not None:
                 self._falha_acesso_socket(str(erro_status))
                 return GLib.SOURCE_REMOVE
             if cliente is not None and status is not None and status.servico_ativo:
                 if status.origem != "real":
                     self._falha_acesso_socket("O serviço não confirmou origem real.")
+                elif not controles_asterd_permitidos(
+                    telemetria_termica_valida(self.estado_atual), status
+                ):
+                    self._servico_ativo_aguardando_telemetria = True
+                    if self.linha_controle_inativo is not None:
+                        self.linha_controle_inativo.set_title(
+                            "Serviço ativo; aguardando telemetria válida"
+                        )
+                        self.linha_controle_inativo.set_subtitle(
+                            "O serviço iniciou em modo automático. Controles permanecem bloqueados "
+                            "até uma leitura real recente e status confirmado."
+                        )
+                    if self.spinner_inicio_servico is not None:
+                        self.spinner_inicio_servico.stop()
+                        self.spinner_inicio_servico.set_visible(False)
+                    if self.botao_tentar_iniciar is not None:
+                        self.botao_tentar_iniciar.set_visible(False)
+                        self.botao_tentar_iniciar.set_sensitive(False)
+                    self._timer_socket_id = GLib.timeout_add(
+                        2000, self._verificar_socket_servico
+                    )
                 else:
+                    self._servico_ativo_aguardando_telemetria = False
                     self._ativar_cliente_controle(cliente, status)
                 return GLib.SOURCE_REMOVE
+        if self._servico_ativo_aguardando_telemetria:
+            self._timer_socket_id = GLib.timeout_add(2000, self._verificar_socket_servico)
+            return GLib.SOURCE_REMOVE
         limite = self._limite_espera_socket_us
         if limite is not None and GLib.get_monotonic_time() >= limite:
-            self._falha_inicio_servico(
-                "O systemd respondeu, mas o socket de asterd não confirmou o serviço."
+            self._falha_acesso_socket(
+                "O pedido foi aceito pelo systemd, mas o socket ainda não confirmou o estado de asterd. "
+                "Ele pode estar ativo em automático; os controles permanecem bloqueados até a confirmação."
             )
         else:
             self._timer_socket_id = GLib.timeout_add(300, self._verificar_socket_servico)
@@ -1101,6 +1060,7 @@ class JanelaAster(Adw.ApplicationWindow):
         if self._encerrando:
             return
         self._cancelar_espera_socket()
+        self._servico_ativo_aguardando_telemetria = False
         self._inicio_servico_pendente = False
         self._inicio_automatico_solicitado = False
         if self.spinner_inicio_servico is not None:
@@ -1117,6 +1077,7 @@ class JanelaAster(Adw.ApplicationWindow):
     def _falha_acesso_socket(self, mensagem: str | None = None) -> None:
         """Mantém todos os comandos bloqueados quando status não foi confirmado."""
         self._cancelar_espera_socket()
+        self._servico_ativo_aguardando_telemetria = False
         self._inicio_servico_pendente = False
         self._inicio_automatico_solicitado = False
         if self.spinner_inicio_servico is not None:
