@@ -503,11 +503,19 @@ class TesteSegurancaIntegradaCiclo2(unittest.TestCase):
         self.assertTrue(emerg_ui.mostrar_destaque_restaurar)
         self.assertIn("100%", emerg_ui.emergencia_texto or "")
 
-        # Se restaurar_automatico() falhar com ErroControle, a UI não finge retorno a 'auto'
+        # Uma falha de comunicação invalida o último modo do serviço; a UI mostra
+        # auto apenas como valor neutro, com o estado explicitamente não confirmado.
         erro_ui = marcar_erro_controle(emerg_ui, ErroControle("Falha ao escrever pwm1_enable=2"))
         self.assertIn("Falha ao escrever pwm1_enable=2", erro_ui.erro_controle or "")
-        self.assertEqual(erro_ui.modo, "max")
-        self.assertTrue(erro_ui.emergencia_termica)
+        self.assertEqual(erro_ui.modo, "auto")
+        self.assertEqual(erro_ui.modo_texto, "Indisponível (estado não confirmado)")
+        self.assertFalse(erro_ui.estado_confirmado)
+        self.assertFalse(erro_ui.servico_ativo)
+        self.assertFalse(erro_ui.controles_habilitados)
+        # A falha não muta nem apaga a evidência do status de emergência recebido
+        # antes dela; já o novo estado não apresenta como atual dado sem confirmação.
+        self.assertTrue(emerg_ui.emergencia_termica)
+        self.assertIn("100%", emerg_ui.emergencia_texto or "")
 
     def test_2a_rodada_instalador_servico_hardening_bloqueios_e_reversao(self) -> None:
         """Cenário 7: --prefix/--systemd-dir descartáveis, bloqueio /usr+/usr/local, ExecStopPost e 0 resíduos."""
