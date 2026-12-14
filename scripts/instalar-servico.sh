@@ -125,11 +125,23 @@ if [ "$ACTION" = "uninstall" ]; then
         echo "[dry-run] Executaria --restore-auto e removeria: $BIN_DAEMON $LIBDIR $STATEDIR $UNIT_FILE"
         exit 0
     fi
-    if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl disable --now nitrofind.service 2>/dev/null || true
-    fi
-    if [ "$NO_SYSTEMD" -eq 0 ] && [ -x "$BIN_DAEMON" ]; then
-        "$BIN_DAEMON" --restore-auto 2>/dev/null || true
+    if [ "$NO_SYSTEMD" -eq 0 ] && { [ -e "$UNIT_FILE" ] || [ -e "$BIN_DAEMON" ]; }; then
+        if ! command -v systemctl >/dev/null 2>&1; then
+            echo "Erro: systemctl indisponível; instalação preservada em $RESOLVED_PREFIX para recuperação manual." >&2
+            exit 1
+        fi
+        if [ ! -x "$BIN_DAEMON" ]; then
+            echo "Erro: executável nitrofind ausente; não é possível confirmar --restore-auto. Arquivos preservados para recuperação manual." >&2
+            exit 1
+        fi
+        if ! systemctl disable --now nitrofind.service; then
+            echo "Erro: não foi possível parar/desabilitar nitrofind.service; arquivos preservados em $RESOLVED_PREFIX." >&2
+            exit 1
+        fi
+        if ! "$BIN_DAEMON" --restore-auto; then
+            echo "Erro: retorno ao controle automático não foi confirmado; arquivos preservados em $RESOLVED_PREFIX para recuperação manual." >&2
+            exit 1
+        fi
     fi
     rm -f "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST"
     rm -rf "$LIBDIR"
@@ -138,7 +150,10 @@ if [ "$ACTION" = "uninstall" ]; then
     rmdir "$RESOLVED_PREFIX" 2>/dev/null || true
     rmdir "$RESOLVED_SYSTEMD" 2>/dev/null || true
     if [ "$NO_SYSTEMD" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl daemon-reload 2>/dev/null || true
+        if ! systemctl daemon-reload; then
+            echo "Aviso: arquivos removidos e modo automático confirmado, mas systemd não atualizou a lista de units; execute systemctl daemon-reload manualmente." >&2
+            exit 1
+        fi
     fi
     echo "Serviço nitrofind removido de $RESOLVED_PREFIX (ventoinhas devolvidas ao firmware)."
     exit 0
