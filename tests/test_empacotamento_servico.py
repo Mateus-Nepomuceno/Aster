@@ -44,6 +44,14 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         caminho.chmod(0o755)
         return caminho
 
+    def _preparar_id_root_falso(self) -> Path:
+        diretorio = self.base / "root-bin"
+        diretorio.mkdir(parents=True, exist_ok=True)
+        caminho = diretorio / "id"
+        caminho.write_text("#!/bin/sh\nprintf '0\\n'\n", encoding="utf-8")
+        caminho.chmod(0o755)
+        return caminho
+
     def test_recusa_caminhos_na_arvore_imutavel(self):
         for proibido in ("/usr/local/nitrofin", "/usr/bin", "/lib/nitrofin", "/etc/nitrofin"):
             res = self._rodar("--prefix", proibido, "--systemd-dir", str(self.systemd_dir), "--dry-run")
@@ -98,6 +106,39 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         )
         self.assertNotEqual(resultado.returncode, 0)
         self.assertIn("mock dentro de", resultado.stderr)
+
+    def test_modo_de_teste_privilegiado_e_recusado(self):
+        systemctl_falso = self._preparar_systemctl_falso()
+        falso_id = self._preparar_id_root_falso()
+        ambiente = {"PATH": f"{falso_id.parent}:{os.environ['PATH']}"}
+
+        resultado = self._rodar(
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--systemctl-bin", str(systemctl_falso),
+            env=ambiente,
+        )
+
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn("--systemctl-bin é proibido como root", resultado.stderr)
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse(self.systemd_dir.exists())
+
+        argumentos_sem_systemd = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        instalado = self._rodar(*argumentos_sem_systemd)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        manifesto = self.prefix / "share" / "manifest-servico.txt"
+        ambiente_root = {"PATH": f"{falso_id.parent}:{os.environ['PATH']}"}
+
+        removido = self._rodar("--uninstall", *argumentos_sem_systemd, env=ambiente_root)
+
+        self.assertNotEqual(removido.returncode, 0)
+        self.assertIn("--uninstall --no-systemd é proibido como root", removido.stderr)
+        self.assertTrue(manifesto.is_file())
 
     def test_uninstall_recusa_manifesto_com_unit_em_outro_diretorio(self):
         outro_systemd = self.base / "systemd-outro"

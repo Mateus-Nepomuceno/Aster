@@ -161,6 +161,21 @@ elif [ "$NO_SYSTEMD" -eq 1 ]; then
     fi
 fi
 
+# Nunca execute um binário substituto contra um host privilegiado. Mesmo
+# confinado em /tmp, um --systemctl-bin poderia ser uma cópia do systemctl real.
+# A remoção sem systemd também pode executar --restore-auto com privilégios de
+# root; ela só é permitida em ambiente de usuário sem privilégios.
+if [ "$DRY_RUN" -eq 0 ] && [ "$(id -u)" -eq 0 ]; then
+    if [ "$SYSTEMD_TEST_MODE" -eq 1 ]; then
+        echo "Erro: --systemctl-bin é proibido como root; execute os testes sem privilégios." >&2
+        exit 1
+    fi
+    if [ "$ACTION" = "uninstall" ] && [ "$NO_SYSTEMD" -eq 1 ]; then
+        echo "Erro: --uninstall --no-systemd é proibido como root; use o systemd real para confirmar a restauração automática." >&2
+        exit 1
+    fi
+fi
+
 if [ "$DRY_RUN" -eq 0 ] && [ "$NO_SYSTEMD" -eq 0 ] && [ "$SYSTEMD_TEST_MODE" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
     echo "Erro: instalação/remoção real do serviço em /opt e systemd exige root (use --dry-run ou --systemd-dir descartável para testar)." >&2
     exit 1
