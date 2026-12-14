@@ -1,8 +1,7 @@
-"""Testes independentes de falhas, permissões, privacidade e contrato (Ciclo 1).
+"""Testes independentes de falhas, permissões, privacidade e contrato.
 
-Também inclui ganchos estruturados para a 2ª rodada (pós-integração das
-entregas de Davi, Elisa e Nina em ``develop``), ativados automaticamente
-quando os módulos de adaptador, UI e empacotamento estiverem presentes.
+Os testes de integração são ativados automaticamente quando os módulos de
+adaptador, interface e empacotamento estão presentes.
 """
 
 from __future__ import annotations
@@ -356,7 +355,7 @@ SCRIPT_INSTALACAO = RAIZ_REPO / "scripts" / "instalar-usuario.sh"
 
 
 class TesteIntegracaoSegundaRodada(unittest.TestCase):
-    """Validação independente da 2ª rodada (adaptador Linux, painel UI e empacotamento)."""
+    """Validação dos módulos integrados de adaptador Linux, painel e empacotamento."""
 
     @staticmethod
     def _leitor_tuned_indisponivel():
@@ -369,7 +368,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.adaptador"),
-        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+        "Módulo do adaptador Linux ainda não está disponível.",
     )
     def test_segunda_rodada_adaptador_linux_disponivel_e_contrato(self) -> None:
         from aster.adaptador import ProvedorAcerLinux
@@ -428,7 +427,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.adaptador"),
-        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+        "Módulo do adaptador Linux ainda não está disponível.",
     )
     def test_adaptador_tolera_tuned_ausente_e_eacces_sem_excecao(self) -> None:
         from aster.adaptador import ProvedorAcerLinux
@@ -455,7 +454,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.adaptador"),
-        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+        "Módulo do adaptador Linux ainda não está disponível.",
     )
     def test_adaptador_descarta_rpm_acima_do_teto_sem_explodir_contrato(self) -> None:
         """Regressão bloqueante: RPM > 20000 deve ser descartado, não disparar ValueError."""
@@ -479,7 +478,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.adaptador"),
-        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+        "Módulo do adaptador Linux ainda não está disponível.",
     )
     def test_adaptador_contem_symlinks_fora_de_sys_root_e_nao_vaza_arquivo_externo(self) -> None:
         """Regressão bloqueante: symlinks fora de sys_root devem ser rejeitados."""
@@ -508,7 +507,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.adaptador"),
-        "Aguardando integração da branch feature/adaptador-acer-tuned (Davi) em develop.",
+        "Módulo do adaptador Linux ainda não está disponível.",
     )
     def test_adaptador_descarta_bordas_de_arredondamento_temperatura_sem_explodir_contrato(self) -> None:
         """Regressão bloqueante: 1..4 m°C e 149995..149999 m°C não podem gerar ValueError."""
@@ -531,7 +530,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         _modulo_disponivel("aster.ui"),
-        "Aguardando integração da branch feature/painel-gnome-gtk4 (Elisa) em develop.",
+        "Módulo da interface ainda não está disponível.",
     )
     def test_segunda_rodada_painel_ui_importavel_sem_root(self) -> None:
         from aster.adaptador import ProvedorAcerLinux
@@ -556,7 +555,7 @@ class TesteIntegracaoSegundaRodada(unittest.TestCase):
 
     @unittest.skipUnless(
         SCRIPT_INSTALACAO.is_file(),
-        "Aguardando integração da branch feature/empacotamento-usuario (Nina) em develop.",
+        "Instalador de usuário ainda não está disponível.",
     )
     def test_segunda_rodada_instalacao_e_reversao_descartavel(self) -> None:
         with TemporaryDirectory(prefix="aster-install-test-") as area:

@@ -1,31 +1,22 @@
-# Diretrizes de Contribuição — Aster
+# Contribuindo com o Aster
 
-## Fluxo Git (Gitflow)
-- `main`: versões estáveis e validadas para entrega.
-- `develop`: branch de integração do ciclo atual.
-- `feature/<nome>`: novas entregas, sempre abertas a partir de `develop` e integradas em `develop` via merge `--no-ff`.
-- `release/<versao>`: estabilização antes de subir para `main` e sincronizar de volta com `develop`.
-- `hotfix/<nome>`: correções urgentes a partir de `main`.
+Obrigado por ajudar a melhorar o Aster. Para mudanças maiores, abra uma issue antes de começar; correções pequenas podem vir diretamente em um pull request.
 
-## Commits
-- Use **Conventional Commits** em português:
-  - `feat(escopo): descrição curta`
-  - `fix(escopo): descrição curta`
-  - `test(escopo): descrição curta`
-  - `docs(escopo): descrição curta`
-  - `chore(escopo): descrição curta`
-  - `refactor(escopo): descrição curta`
-- **Nunca** inclua `Co-Authored-By` ou qualquer coautoria do OpenBot.
+## Fluxo de trabalho
 
-## Limites técnicos e segurança (Acer Nitro AN515-58 • Bluefin LTS 10)
-1. **Modo somente leitura por padrão**: não instalar serviços, não escrever em `/sys`, não alterar perfis térmicos ou de energia, não mudar rotação de ventoinhas e não carregar módulos sem autorização explícita prévia de Mateus.
-2. **Preservar Secure Boot e `acer_wmi`**: nunca usar comandos diretos ao controlador embarcado (EC), nunca desativar proteções térmicas do firmware e nunca instalar drivers fora da árvore (como Linuwu-Sense) sem validação e decisão explícita.
-3. **Sem gravação em `/usr/local` ou `/usr`**: manter o empacotamento reversível em área de usuário (`~/.local`) no Ciclo 1.
-4. **Privacidade**: omitir números de série, UUIDs e identificadores pessoais em qualquer saída, log ou snapshot.
-5. **Clareza de evidências**: separar sempre o que é leitura real, o que é simulação e o que é hipótese.
+1. Crie uma branch `feature/<nome>` a partir de `develop`.
+2. Mantenha cada pull request focado em uma mudança e descreva o comportamento esperado.
+3. Abra o pull request contra `develop`. A branch `main` recebe versões estáveis.
+4. Use mensagens de commit claras; Conventional Commits é recomendado, por exemplo `fix(ui): alinhar valor da bateria`.
 
-## Divisão de arquivos por papel (Ciclo 1)
-- **Nina (Coordenação, contrato e empacotamento)**: `docs/`, `aster/__init__.py`, `aster/contrato.py`, `aster/ficticio.py`, `packaging/`, `scripts/`, `pyproject.toml`, `README.md`, `CONTRIBUTING.md`.
-- **Davi (Camada Linux e TuneD)**: `aster/adaptador/` e `tests/test_adaptador_*.py`.
-- **Elisa (Painel GNOME GTK 4 + libadwaita em pt-BR)**: `aster/ui/` e `tests/test_ui_*.py`.
-- **Hugo (Testes independentes de falhas, permissões e reversão)**: `tests/seguranca/`.
+## Testes e segurança
+
+- Prefira testes com dispositivos e dados simulados; não faça escrita física em hardware durante testes automatizados.
+- Não use comandos diretos ao controlador embarcado, não desative proteções térmicas ou Secure Boot e não contorne as permissões do sistema.
+- Preserve o modo somente leitura quando o serviço de controle não estiver instalado ou ativo.
+- Não inclua em código, logs, capturas ou relatórios números de série, UUIDs, nomes de usuário, hostnames, caminhos pessoais, credenciais ou telemetria identificável.
+- Diferencie claramente dados simulados de leituras reais e documente os limites dos testes de hardware.
+
+## Compatibilidade
+
+Declare suporte somente para combinações de hardware e sistema operacional que tenham evidência suficiente. Consulte [Compatibilidade de hardware e sistema](docs/compatibilidade-hardware-os.md) e [Controles e segurança](docs/controle-seguro.md) antes de alterar sensores ou comandos físicos.
