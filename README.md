@@ -55,6 +55,7 @@ O instalador opera sem `root`, recusa prefixos sob `/usr`, `/usr/local`, `/etc` 
 
 ## Documentação e governança
 
+- Compatibilidade de hardware e sistema operacional, com os limites de suporte: [docs/compatibilidade-hardware-os.md](docs/compatibilidade-hardware-os.md)
 - Decisão técnica (`nitro-control` vs. adaptação mínima) e contrato v1.0: [docs/arquitetura-ciclo-1.md](docs/arquitetura-ciclo-1.md)
 - Roadmap do Ciclo 1: [docs/roadmap.md](docs/roadmap.md)
 - Relatório independente de segurança e critérios de liberação: [docs/validacao-ciclo-1.md](docs/validacao-ciclo-1.md)
