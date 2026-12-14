@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import subprocess
+import os
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -17,12 +18,16 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.prefix = self.base / "opt#com espaco" / "nitrofin"
         self.systemd_dir = self.base / "systemd#dir"
 
-    def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _rodar(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        ambiente = os.environ.copy()
+        if env:
+            ambiente.update(env)
         return subprocess.run(
             ["bash", str(SCRIPT), *args],
             capture_output=True,
             text=True,
             check=False,
+            env=ambiente,
         )
 
     def test_recusa_caminhos_na_arvore_imutavel(self):
@@ -43,6 +48,108 @@ class TesteEmpacotamentoServico(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse(self.prefix.exists())
         self.assertFalse(self.systemd_dir.exists())
+
+    def test_no_systemd_recusa_caminhos_de_producao(self):
+        casos = (
+            ("--no-systemd", "--dry-run"),
+            (
+                "--no-systemd", "--dry-run",
+                "--prefix", str(self.prefix),
+            ),
+            (
+                "--no-systemd", "--dry-run",
+                "--prefix", str(self.prefix),
+                "--systemd-dir", "/etc/systemd/system",
+            ),
+            (
+                "--no-systemd", "--dry-run",
+                "--prefix", "/var/opt/nitrofin",
+                "--systemd-dir", str(self.systemd_dir),
+            ),
+        )
+        for argumentos in casos:
+            with self.subTest(argumentos=argumentos):
+                resultado = self._rodar(*argumentos)
+                self.assertNotEqual(resultado.returncode, 0)
+                self.assertIn("--no-systemd exige", resultado.stderr)
+
+    def test_instalador_nao_expoe_injecao_de_systemctl(self):
+        resultado = self._rodar("--systemctl-bin", "/tmp/systemctl-falso", "--dry-run")
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn("Opção desconhecida", resultado.stderr)
+
+    def test_guards_de_privilegio_usam_euid_bash(self):
+        texto = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('[ "$EUID" -eq 0 ]', texto)
+        self.assertIn('[ "$EUID" -ne 0 ]', texto)
+        self.assertNotIn('$(id -u)', texto)
+        self.assertIn('if [ "$NO_SYSTEMD" -eq 1 ]; then', texto)
+
+    def test_tmpdir_nao_muda_raiz_descartavel(self):
+        resultado = self._rodar(
+            "--prefix", "/var/opt/nitrofin",
+            "--systemd-dir", "/var/opt/nitrofin-test-units",
+            "--no-systemd",
+            "--dry-run",
+            env={"TMPDIR": "/var/opt"},
+        )
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn("--no-systemd exige", resultado.stderr)
+
+    def test_uninstall_recusa_manifesto_com_unit_em_outro_diretorio(self):
+        outro_systemd = self.base / "systemd-outro"
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        binario = self.prefix / "bin" / "nitrofind"
+        unit_original = self.systemd_dir / "nitrofind.service"
+
+        removido = self._rodar(
+            "--uninstall",
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(outro_systemd),
+            "--no-systemd",
+        )
+
+        self.assertNotEqual(removido.returncode, 0)
+        self.assertIn("manifesto não corresponde", removido.stderr)
+        self.assertTrue(binario.is_file())
+        self.assertTrue(unit_original.is_file())
+
+    def test_uninstall_recusa_instalacao_parcial_sem_binario(self):
+        argumentos = (
+            "--prefix", str(self.prefix),
+            "--systemd-dir", str(self.systemd_dir),
+            "--no-systemd",
+        )
+        instalado = self._rodar(*argumentos)
+        self.assertEqual(instalado.returncode, 0, instalado.stderr)
+        binario = self.prefix / "bin" / "nitrofind"
+        unit = self.systemd_dir / "nitrofind.service"
+        manifesto = self.prefix / "share" / "manifest-servico.txt"
+        libdir = self.prefix / "lib"
+        binario.unlink()
+        unit.unlink()
+
+        removido = self._rodar("--uninstall", *argumentos)
+
+        self.assertNotEqual(removido.returncode, 0)
+        self.assertIn("executável nitrofind ausente", removido.stderr)
+        self.assertTrue(manifesto.is_file())
+        self.assertTrue(libdir.is_dir())
+
+    def test_uninstall_confirma_parada_e_auto_antes_de_apagar(self):
+        texto = SCRIPT.read_text(encoding="utf-8")
+        pos_parada = texto.index('"$SYSTEMCTL_BIN" disable --now nitrofind.service')
+        pos_auto = texto.index('"$BIN_DAEMON" --restore-auto', pos_parada)
+        pos_remocao = texto.index('rm -f "$BIN_DAEMON" "$UNIT_FILE" "$MANIFEST"', pos_auto)
+        self.assertLess(pos_parada, pos_auto)
+        self.assertLess(pos_auto, pos_remocao)
+        self.assertIn('SYSTEMCTL_BIN="/usr/bin/systemctl"', texto)
 
     def test_instalar_validar_hardening_atualizar_e_remover_sem_residuos(self):
         res_inst = self._rodar(
