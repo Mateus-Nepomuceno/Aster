@@ -12,7 +12,7 @@ from gi.repository import Gio, GLib
 CallbackInicio = Callable[[bool, str | None], None]
 
 
-def solicitar_inicio_nitrofind(callback: CallbackInicio) -> Gio.Cancellable:
+def solicitar_inicio_asterd(callback: CallbackInicio) -> Gio.Cancellable:
     """Pede ao systemd para iniciar a unit sem habilitá-la na inicialização.
 
     A chamada é assíncrona e permite que o polkit da sessão gráfica solicite
@@ -33,7 +33,7 @@ def solicitar_inicio_nitrofind(callback: CallbackInicio) -> Gio.Cancellable:
             "/org/freedesktop/systemd1",
             "org.freedesktop.systemd1.Manager",
             "StartUnit",
-            GLib.Variant("(ss)", ("nitrofind.service", "fail")),
+            GLib.Variant("(ss)", ("asterd.service", "fail")),
             GLib.VariantType.new("(o)"),
             Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION,
             30000,
@@ -71,7 +71,7 @@ def _mensagem_erro(mensagem: str) -> str:
     ):
         return "Autorização cancelada ou negada. O painel continua somente leitura."
     if any(termo in normalizada for termo in ("no such unit", "nosuchunit", "not-found")):
-        return "O serviço nitrofind não está instalado."
+        return "O serviço asterd não está instalado."
     if "timed out" in normalizada or "timeout" in normalizada:
         return "A autorização ou a resposta do systemd expirou."
-    return "Não foi possível iniciar o serviço nitrofind. O painel continua somente leitura."
+    return "Não foi possível iniciar o serviço asterd. O painel continua somente leitura."

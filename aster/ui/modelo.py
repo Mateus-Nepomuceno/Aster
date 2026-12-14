@@ -1,4 +1,4 @@
-"""Lógica pura de apresentação e formatação do painel Nitrofin (sem dependência de GTK).
+"""Lógica pura de apresentação e formatação do painel Aster (sem dependência de GTK).
 
 Permite validar todos os estados, textos em português brasileiro, distinção de
 origem (real vs. simulado), sensores indisponíveis e conflitos de perfil mesmo
@@ -8,9 +8,9 @@ em ambientes sem servidor gráfico.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 
-from nitrofin.contrato import (
+from aster.contrato import (
     EstadoBateria,
     EstadoEnergiaSistema,
     EstadoPerfilTermico,
@@ -54,6 +54,7 @@ class ItemSensorUI:
     disponivel: bool
     nivel_alerta: str  # "normal" | "atencao" | "critico" | "indisponivel"
     rotulo_acessivel: str
+    temperatura_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,41 @@ def formatar_horario_local(coletado_em_iso: str) -> str:
             dt = dt.astimezone()
         return dt.strftime("%H:%M:%S")
     except ValueError:
-        return coletado_em_iso
+        return "horário indisponível"
+
+
+def telemetria_termica_valida(
+    estado: EstadoPainel | None,
+    *,
+    agora: datetime | None = None,
+    validade_segundos: int = 10,
+) -> bool:
+    """Retorna verdadeiro apenas para temperatura Acer real, válida e recente.
+
+    Uma leitura de CPU ou GPU é necessária para autorizar uma ação da interface.
+    Amostras simuladas, sem fuso, futuras, antigas ou desatualizadas falham fechadas.
+    """
+    if estado is None or estado.eh_simulado or estado.desatualizado:
+        return False
+    try:
+        coletado_em = datetime.fromisoformat(estado.coletado_em_iso)
+    except (TypeError, ValueError):
+        return False
+    if coletado_em.tzinfo is None or coletado_em.utcoffset() is None:
+        return False
+    instante = agora or datetime.now(timezone.utc)
+    if instante.tzinfo is None:
+        instante = instante.replace(tzinfo=timezone.utc)
+    idade = (instante.astimezone(timezone.utc) - coletado_em.astimezone(timezone.utc)).total_seconds()
+    if idade < 0 or idade > validade_segundos:
+        return False
+    return any(
+        sensor.chave in {"cpu", "gpu"}
+        and sensor.disponivel
+        and sensor.temperatura_c is not None
+        and 0.0 < sensor.temperatura_c < 150.0
+        for sensor in estado.sensores
+    )
 
 
 def _formatar_numero_pt(valor: float, casas: int = 1) -> str:
@@ -176,6 +211,7 @@ def _construir_sensor(sensor: LeituraSensor, dgpu_estado: str | None) -> ItemSen
             disponivel=False,
             nivel_alerta="indisponivel",
             rotulo_acessivel=f"{sensor.rotulo}: temperatura indisponível. {motivo}.",
+            temperatura_c=None,
         )
 
     valor_texto = formatar_temperatura_pt(sensor.temperatura_c)
@@ -196,6 +232,7 @@ def _construir_sensor(sensor: LeituraSensor, dgpu_estado: str | None) -> ItemSen
         disponivel=True,
         nivel_alerta=nivel,
         rotulo_acessivel=f"{sensor.rotulo}: {valor_texto}. {detalhe}.",
+        temperatura_c=sensor.temperatura_c,
     )
 
 

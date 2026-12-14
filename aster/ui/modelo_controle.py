@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     ROTULOS_MODO_CONTROLE,
     ROTULOS_PRESET_CURVA,
     AcessoNegadoControle,
@@ -16,10 +16,10 @@ from nitrofin.controle_contrato import (
     ModoControleVentoinha,
     ServicoIndisponivel,
 )
-from nitrofin.ui.modelo import formatar_horario_local
+from aster.ui.modelo import formatar_horario_local
 
 TEXTO_SERVICO_INATIVO = (
-    "Serviço nitrofind não está ativo. O painel opera em modo somente leitura "
+    "Serviço asterd não está ativo. O painel opera em modo somente leitura "
     "enquanto o firmware mantém o controle automático das ventoinhas."
 )
 
@@ -61,6 +61,8 @@ def _estado_sem_confirmacao(estado: EstadoControleUI) -> EstadoControleUI:
     """Remove o último status do serviço, que não confirma o estado físico atual."""
     return replace(
         estado,
+        servico_ativo=False,
+        controles_habilitados=False,
         estado_confirmado=False,
         modo="auto",
         modo_texto="Indisponível (estado não confirmado)",
@@ -109,7 +111,7 @@ def construir_estado_controle_sem_servico() -> EstadoControleUI:
         controles_habilitados=False,
         eh_simulado=False,
         origem_texto="Sem serviço de controle",
-        status_servico_texto="Serviço nitrofind inativo (somente monitoramento)",
+        status_servico_texto="Serviço asterd inativo (somente monitoramento)",
         modo="auto",
         modo_texto=ROTULOS_MODO_CONTROLE["auto"],
         preset_curva=None,
@@ -133,16 +135,16 @@ def construir_estado_controle_sem_servico() -> EstadoControleUI:
 
 
 def construir_estado_controle(estado: EstadoControleVentoinhas) -> EstadoControleUI:
-    """Converte o estado retornado pelo serviço nitrofind (real ou simulado)."""
+    """Converte o estado retornado pelo serviço asterd (real ou simulado)."""
     eh_simulado = estado.origem == "simulado"
     origem_texto = "Controle simulado" if eh_simulado else "Controle real"
     status_texto = (
-        "Serviço nitrofind ativo (simulado)"
+        "Serviço asterd ativo (simulado)"
         if estado.servico_ativo and eh_simulado
         else (
-            "Serviço nitrofind ativo"
+            "Serviço asterd ativo"
             if estado.servico_ativo
-            else "Serviço nitrofind indisponível"
+            else "Serviço asterd indisponível"
         )
     )
     preset_texto = (
@@ -159,7 +161,7 @@ def construir_estado_controle(estado: EstadoControleVentoinhas) -> EstadoControl
     return EstadoControleUI(
         cliente_configurado=True,
         servico_ativo=estado.servico_ativo,
-        controles_habilitados=estado.servico_ativo,
+        controles_habilitados=estado.servico_ativo and not eh_simulado,
         eh_simulado=eh_simulado,
         origem_texto=origem_texto,
         status_servico_texto=status_texto,
@@ -198,7 +200,7 @@ def marcar_erro_controle(
         controles_habilitados=False,
         eh_simulado=eh_simulado,
         origem_texto="Controle simulado" if eh_simulado else "Controle real",
-        status_servico_texto="Serviço nitrofind indisponível",
+        status_servico_texto="Serviço asterd indisponível",
         modo="auto",
         modo_texto=ROTULOS_MODO_CONTROLE["auto"],
         preset_curva=None,
@@ -222,7 +224,7 @@ def marcar_erro_controle(
             cliente_configurado=True,
             servico_ativo=False,
             controles_habilitados=False,
-            status_servico_texto="Serviço nitrofind indisponível",
+            status_servico_texto="Serviço asterd indisponível",
             acesso_negado=False,
             erro_controle=detalhe,
         )
@@ -231,14 +233,18 @@ def marcar_erro_controle(
         return replace(
             _estado_sem_confirmacao(base),
             cliente_configurado=True,
+            servico_ativo=False,
             controles_habilitados=False,
-            status_servico_texto="Permissão negada pelo serviço nitrofind",
+            status_servico_texto="Permissão negada pelo serviço asterd",
             acesso_negado=True,
             erro_controle=detalhe,
         )
 
     return replace(
-        base,
+        _estado_sem_confirmacao(base),
         cliente_configurado=True,
+        servico_ativo=False,
+        controles_habilitados=False,
+        status_servico_texto="Status do serviço não confirmado",
         erro_controle=detalhe,
     )
