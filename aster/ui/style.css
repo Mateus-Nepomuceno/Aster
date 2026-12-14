@@ -368,7 +368,7 @@ togglebutton:focus-visible {
 }
 .aster-reading row {
   min-height: 56px;
-  padding: 0.25em 0;
+  padding: 0;
 }
 .aster-reading .aster-history-summary {
   margin: 0.65em 0;
