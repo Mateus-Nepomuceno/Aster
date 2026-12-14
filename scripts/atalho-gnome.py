@@ -70,6 +70,62 @@ def _item_reset(key: str) -> None:
     _call("reset", f"{ITEM_SCHEMA}:{ITEM_PATH}", key)
 
 
+def _rollback_enable(
+    paths: list[str],
+    attempted: list[tuple[str, str]],
+    expected: tuple[str, str, str],
+    marker: str,
+    marker_created: bool,
+) -> list[str]:
+    """Undo this attempt only; preserve values or paths changed by someone else."""
+    issues: list[str] = []
+    try:
+        current_paths = _array()
+    except ShortcutError as exc:
+        return [f"não foi possível conferir a lista de atalhos ({exc}); valores preservados"]
+
+    if ITEM_PATH in current_paths:
+        try:
+            item = _read_item(ITEM_PATH)
+        except ShortcutError as exc:
+            return [f"não foi possível conferir a entrada Nitrofin ({exc}); valores preservados"]
+        if item != expected:
+            return ["a entrada Nitrofin mudou durante a operação; caminho e valores preservados"]
+        try:
+            _call(
+                "set",
+                SCHEMA,
+                ARRAY_KEY,
+                _array_literal([path for path in current_paths if path != ITEM_PATH]),
+            )
+        except ShortcutError as exc:
+            return [f"não foi possível desativar a entrada parcial ({exc}); valores preservados"]
+
+    for key, value in reversed(attempted):
+        try:
+            current = _item_get(key)
+            if current == value:
+                _item_reset(key)
+            elif current:
+                issues.append(f"{key} mudou durante a operação e foi preservado")
+        except ShortcutError as exc:
+            issues.append(f"não foi possível limpar {key} ({exc})")
+
+    if marker_created:
+        try:
+            with open(marker, encoding="utf-8") as marker_file:
+                marker_value = marker_file.read()
+            if marker_value == "":
+                os.unlink(marker)
+            else:
+                issues.append("marcador alterado durante a operação e preservado")
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            issues.append(f"não foi possível remover o marcador ({exc})")
+    return issues
+
+
 def _read_item(path: str) -> tuple[str, str, str]:
     schema = f"{ITEM_SCHEMA}:{path}"
     values = []
@@ -130,39 +186,24 @@ def enable(command: str, marker: str) -> None:
     if os.path.exists(marker):
         raise ShortcutError("Marcador Nitrofin antigo encontrado; configuração preservada.")
 
-    _item_set("name", LABEL)
-    _item_set("command", command)
-    _item_set("binding", KEY)
+    attempted: list[tuple[str, str]] = []
     marker_created = False
     try:
+        for key, value in (("name", LABEL), ("command", command), ("binding", KEY)):
+            # Registre antes do set: gsettings pode retornar erro após uma escrita parcial.
+            attempted.append((key, value))
+            _item_set(key, value)
         with open(marker, "x", encoding="utf-8") as marker_file:
-            marker_file.write("XF86Launch1\n")
-        marker_created = True
-    except OSError as exc:
-        for key in ("binding", "command", "name"):
-            try:
-                _item_reset(key)
-            except ShortcutError:
-                pass
-        raise ShortcutError(f"Não foi possível gravar o marcador Nitrofin: {exc}") from exc
-
-    try:
+            marker_created = True
         if _array() != paths:
             raise ShortcutError("A lista de atalhos mudou durante a operação; nenhuma entrada foi anexada.")
         _call("set", SCHEMA, ARRAY_KEY, _array_literal([*paths, ITEM_PATH]))
-    except ShortcutError:
-        # Entrada sem referência não ativa; remova os valores escritos pela tentativa.
-        for key in ("binding", "command", "name"):
-            try:
-                _item_reset(key)
-            except ShortcutError:
-                pass
-        if marker_created:
-            try:
-                os.unlink(marker)
-            except OSError:
-                pass
-        raise
+    except (ShortcutError, OSError) as exc:
+        cleanup_issues = _rollback_enable(paths, attempted, expected, marker, marker_created)
+        detail = f"Não foi possível registrar o atalho: {exc}"
+        if cleanup_issues:
+            detail += "; recuperação incompleta: " + "; ".join(cleanup_issues)
+        raise ShortcutError(detail) from exc
     print(f"Atalho GNOME ativado: {KEY} → Nitrofin.")
 
 
