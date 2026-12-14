@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Gerencia, sob pedido explícito, o atalho GNOME da tecla NitroSense.
+"""Gerencia, sob pedido explícito, o atalho GNOME da tecla NitroSense do Aster.
 
 O script altera somente o array de atalhos personalizados do usuário e a
-entrada exclusiva do Nitrofin. Não é chamado durante a instalação normal.
+entrada exclusiva do Aster. Não é chamado durante a instalação normal.
 """
 
 from __future__ import annotations
@@ -16,10 +16,11 @@ import sys
 
 SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 ITEM_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
-ITEM_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/nitrofin/"
+ITEM_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aster/"
+LEGACY_ITEM_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/nitrofin/"
 ARRAY_KEY = "custom-keybindings"
 KEY = "XF86Launch1"
-LABEL = "Abrir Nitrofin"
+LABEL = "Abrir Aster"
 
 
 class ShortcutError(RuntimeError):
@@ -88,9 +89,9 @@ def _rollback_enable(
         try:
             item = _read_item(ITEM_PATH)
         except ShortcutError as exc:
-            return [f"não foi possível conferir a entrada Nitrofin ({exc}); valores preservados"]
+            return [f"não foi possível conferir a entrada Aster ({exc}); valores preservados"]
         if item != expected:
-            return ["a entrada Nitrofin mudou durante a operação; caminho e valores preservados"]
+            return ["a entrada Aster mudou durante a operação; caminho e valores preservados"]
         try:
             _call(
                 "set",
@@ -168,23 +169,28 @@ def enable(command: str, marker: str) -> None:
             continue
         name, existing_command, binding = _read_item(path)
         if binding == KEY:
+            if path == LEGACY_ITEM_PATH:
+                raise ShortcutError(
+                    f"O atalho Nitrofin antigo ainda usa {KEY}; foi preservado. "
+                    "Remova ou altere-o manualmente antes de ativar o atalho Aster."
+                )
             raise ShortcutError(
                 f"Conflito: {KEY} já está ligado a '{name}' ({existing_command}); preservado."
             )
     if ITEM_PATH in paths:
         if not os.path.isfile(marker) or _read_item(ITEM_PATH) != expected:
             raise ShortcutError(
-                "O caminho reservado já existe sem marcador Nitrofin válido; preservado."
+                "O caminho reservado já existe sem marcador Aster válido; preservado."
             )
-        print("Atalho NitroSense do Nitrofin já estava ativo (nenhuma alteração).")
+        print("Atalho NitroSense do Aster já estava ativo (nenhuma alteração).")
         return
 
     # Não adota nem sobrescreve uma entrada órfã que não esteja na lista.
     stale = _read_item(ITEM_PATH)
     if any(stale):
-        raise ShortcutError("Há dados antigos no caminho Nitrofin; preservados.")
+        raise ShortcutError("Há dados antigos no caminho Aster; preservados.")
     if os.path.exists(marker):
-        raise ShortcutError("Marcador Nitrofin antigo encontrado; configuração preservada.")
+        raise ShortcutError("Marcador Aster antigo encontrado; configuração preservada.")
 
     attempted: list[tuple[str, str]] = []
     marker_created = False
@@ -204,32 +210,32 @@ def enable(command: str, marker: str) -> None:
         if cleanup_issues:
             detail += "; recuperação incompleta: " + "; ".join(cleanup_issues)
         raise ShortcutError(detail) from exc
-    print(f"Atalho GNOME ativado: {KEY} → Nitrofin.")
+    print(f"Atalho GNOME ativado: {KEY} → Aster.")
 
 
 def disable(command: str, marker: str) -> None:
     paths = _array()
     if ITEM_PATH not in paths:
-        print("Atalho NitroSense do Nitrofin não estava ativo.")
+        print("Atalho NitroSense do Aster não estava ativo.")
         return
     if not os.path.isfile(marker):
-        raise ShortcutError("A entrada Nitrofin não tem marcador de propriedade; preservada.")
+        raise ShortcutError("A entrada Aster não tem marcador de propriedade; preservada.")
     expected = (LABEL, command, KEY)
     if _read_item(ITEM_PATH) != expected:
         raise ShortcutError(
-            "O atalho Nitrofin foi alterado; não removi a entrada para preservar sua edição."
+            "O atalho Aster foi alterado; não removi a entrada para preservar sua edição."
         )
     if _array() != paths:
         raise ShortcutError("A lista de atalhos mudou durante a operação; entrada preservada.")
     _call("set", SCHEMA, ARRAY_KEY, _array_literal([path for path in paths if path != ITEM_PATH]))
     for key in ("binding", "command", "name"):
         _item_reset(key)
-    print("Atalho GNOME do Nitrofin removido.")
+    print("Atalho GNOME do Aster removido.")
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 3 or argv[0] not in {"enable", "disable"}:
-        print("Uso: atalho-gnome.py {enable|disable} /caminho/bin/nitrofin MARCADOR", file=sys.stderr)
+        print("Uso: atalho-gnome.py {enable|disable} /caminho/bin/aster MARCADOR", file=sys.stderr)
         return 2
     try:
         if argv[0] == "enable":
