@@ -1,7 +1,7 @@
-"""Contrato v2.0 para controle seguro de ventoinhas (Nitrofin Ciclo 2).
+"""Contrato v2.0 para controle seguro de ventoinhas Aster.
 
 Define tipos imutáveis, constantes de segurança térmica, curvas padrão e o
-protocolo de cliente para comunicação com o serviço `nitrofind` via socket Unix.
+protocolo de cliente para comunicação com o serviço `asterd` via socket Unix.
 Este módulo é 100% puro/somente leitura (não acessa arquivos nem sockets).
 
 A matemática do piso térmico, histerese e curvas padrão segue o desenho de
@@ -17,7 +17,7 @@ from typing import Literal, Protocol, Sequence, runtime_checkable
 from .contrato import agora_iso
 
 VERSAO_CONTRATO_CONTROLE = "2.0"
-SOCKET_PADRAO = "/run/nitrofin/nitrofind.sock"
+SOCKET_PADRAO = "/run/aster/asterd.sock"
 TAMANHO_MAX_MENSAGEM_BYTES = 4096
 
 ModoControleVentoinha = Literal["auto", "max", "manual", "curva"]
@@ -79,7 +79,7 @@ class ErroControle(Exception):
 
 
 class ServicoIndisponivel(ErroControle):
-    """Serviço nitrofind não está em execução ou acessível."""
+    """Serviço asterd não está em execução ou acessível."""
 
 
 class AcessoNegadoControle(ErroControle):
@@ -157,7 +157,7 @@ def validar_percentual_ventoinha(valor: int, nome: str = "ventoinha") -> int:
 
 @dataclass(frozen=True)
 class EstadoControleVentoinhas:
-    """Estado atual retornado pelo serviço nitrofind (ou cliente fictício)."""
+    """Estado atual retornado pelo serviço asterd (ou cliente fictício)."""
 
     servico_ativo: bool = False
     origem: Literal["real", "simulado"] = "simulado"
@@ -235,7 +235,7 @@ class EstadoControleVentoinhas:
 
 @runtime_checkable
 class ProtocoloClienteControle(Protocol):
-    """Interface usada pela UI para consultar e comandar o serviço nitrofind."""
+    """Interface usada pela UI para consultar e comandar o serviço asterd."""
 
     def disponivel(self) -> bool:
         """Retorna True se o serviço responde ao ping."""

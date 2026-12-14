@@ -2,7 +2,7 @@
 
 import unittest
 
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     CURVAS_PADRAO,
     AcessoNegadoControle,
     ComandoInvalidoControle,
@@ -13,7 +13,7 @@ from nitrofin.controle_contrato import (
     validar_curva,
     validar_percentual_ventoinha,
 )
-from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
+from aster.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
 
 
 class TesteContratoControleVentoinhas(unittest.TestCase):

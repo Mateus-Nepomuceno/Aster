@@ -1,4 +1,4 @@
-"""Serviço local `nitrofind` sobre socket Unix restrito (`AF_UNIX`, `0660`, `SO_PEERCRED`).
+"""Serviço local `asterd` sobre socket Unix restrito (`AF_UNIX`, `0660`, `SO_PEERCRED`).
 
 Isola o controle de ventoinhas em um daemon mínimo e auditável:
 - Estado padrão = `auto` (`pwmN_enable = 2`);
@@ -30,7 +30,6 @@ from ..controle_contrato import (
     COMANDOS_SOCKET_PERMITIDOS,
     CURVAS_PADRAO,
     LIMITE_FALHAS_SENSOR,
-    SOCKET_PADRAO,
     TAMANHO_MAX_MENSAGEM_BYTES,
     VERSAO_CONTRATO_CONTROLE,
     ComandoInvalidoControle,
@@ -48,6 +47,7 @@ GRUPOS_AUTORIZADOS_PADRAO: tuple[str, ...] = ("wheel", "nitrofin")
 LIMIAR_SUSPENSAO_PADRAO_S = 5.0
 PERMISSAO_DIRETORIO_SOCKET = 0o750
 PERMISSAO_SOCKET = 0o660
+SOCKET_ASTER_PADRAO = "/run/aster/asterd.sock"
 
 
 def _relogio_boottime_padrao() -> float:
@@ -106,7 +106,7 @@ def verificar_peer_autorizado(
 
 
 class ControladorVentoinhas:
-    """Máquina de estados fail-safe do controlador de ventoinhas do `nitrofind`."""
+    """Máquina de estados fail-safe do controlador de ventoinhas do `asterd`."""
 
     def __init__(
         self,
@@ -145,7 +145,9 @@ class ControladorVentoinhas:
         self._ultimo_delta_boot: float = self._delta_boot_atual()
 
         self._estado = EstadoControleVentoinhas(
-            servico_ativo=True,
+            # Só anuncia serviço ativo depois que o retorno ao modo automático
+            # foi confirmado na inicialização.
+            servico_ativo=False,
             origem=self.origem,
             modo="auto",
             ultimo_evento="Controle automático do firmware ativo.",
@@ -253,12 +255,12 @@ class ControladorVentoinhas:
         )
 
     def inicializar_automatico(self) -> EstadoControleVentoinhas:
-        """Garante modo `auto` ao iniciar o daemon sem derrubar a subida se `hwmon` faltar."""
+        """Só conclui startup depois de confirmar ambos os canais em modo `auto`."""
         with self._lock:
             return self._restaurar_automatico_interno(
-                "Serviço nitrofind iniciado em modo automático do firmware.",
+                "Serviço asterd iniciado em modo automático do firmware.",
                 zerar_falhas=True,
-                propagar_erro_hw=False,
+                propagar_erro_hw=True,
             )
 
     def obter_status(self) -> EstadoControleVentoinhas:
@@ -622,8 +624,8 @@ class ControladorVentoinhas:
             return self._estado
 
 
-class ServidorSocketNitrofind:
-    """Servidor Unix socket (`AF_UNIX`, `SOCK_STREAM`, `0660`, `SO_PEERCRED`) do `nitrofind`."""
+class ServidorSocketAsterd:
+    """Servidor Unix socket (`AF_UNIX`, `SOCK_STREAM`, `0660`, `SO_PEERCRED`) do `asterd`."""
 
     def __init__(
         self,
@@ -849,7 +851,7 @@ class ServidorSocketNitrofind:
         self._sock = self._preparar_socket()
         self._thread_ciclo = threading.Thread(
             target=self._loop_controle,
-            name="nitrofind-loop",
+            name="asterd-loop",
             daemon=True,
         )
         self._thread_ciclo.start()
@@ -874,26 +876,32 @@ class ServidorSocketNitrofind:
                 except OSError:
                     pass
                 self._sock = None
-            self.controlador.restaurar_automatico(
-                "Encerramento do serviço nitrofind: controle devolvido ao firmware automático.",
-                propagar_erro_hw=False,
-            )
             try:
-                if self.socket_path.exists() and stat.S_ISSOCK(self.socket_path.lstat().st_mode):
-                    os.unlink(self.socket_path)
-            except OSError:
-                pass
+                self.controlador.restaurar_automatico(
+                    "Encerramento do serviço asterd: controle devolvido ao firmware automático.",
+                    propagar_erro_hw=True,
+                )
+            finally:
+                try:
+                    if self.socket_path.exists() and stat.S_ISSOCK(self.socket_path.lstat().st_mode):
+                        os.unlink(self.socket_path)
+                except OSError:
+                    pass
+
+
+# Compatibilidade temporária com consumidores ainda não renomeados.
+ServidorSocketNitrofind = ServidorSocketAsterd
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="nitrofind",
-        description="Serviço local mínimo e fail-safe para controle de ventoinhas do Nitrofin.",
+        prog="asterd",
+        description="Serviço local mínimo e fail-safe para controle de ventoinhas Aster.",
     )
     parser.add_argument(
         "--socket",
-        default=os.environ.get("NITROFIN_SOCKET", SOCKET_PADRAO),
-        help="Caminho do socket Unix (padrão: NITROFIN_SOCKET ou /run/nitrofin/nitrofind.sock).",
+        default=os.environ.get("ASTER_SOCKET", SOCKET_ASTER_PADRAO),
+        help="Caminho do socket Unix (padrão: ASTER_SOCKET ou /run/aster/asterd.sock).",
     )
     parser.add_argument(
         "--sys-root",
@@ -915,7 +923,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--allow-groups",
         default=",".join(GRUPOS_AUTORIZADOS_PADRAO),
-        help="Grupos autorizados separados por vírgula (padrão: wheel,nitrofin).",
+        help="Grupos autorizados separados por vírgula (padrão: wheel,nitrofin para compatibilidade).",
     )
     parser.add_argument(
         "--intervalo",
@@ -934,24 +942,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             res = ControladorPwmAcer(sys_root).aplicar_automatico()
         except ErroControle as exc:
-            print(f"nitrofind --restore-auto falhou: {exc}", file=sys.stderr)
+            print(f"asterd --restore-auto falhou: {exc}", file=sys.stderr)
             return 1
         if not res.retorno_confirmado:
             print(
-                f"nitrofind --restore-auto falhou: retorno pwm_enable=2 não confirmado em {res.hwmon_acer} "
+                f"asterd --restore-auto falhou: retorno pwm_enable=2 não confirmado em {res.hwmon_acer} "
                 f"(pwm1_enable={res.pwm1_enable_lido}, pwm2_enable={res.pwm2_enable_lido}).",
                 file=sys.stderr,
             )
             return 1
         print(
-            f"nitrofind: modo automático restaurado em {res.hwmon_acer} "
+            f"asterd: modo automático restaurado em {res.hwmon_acer} "
             f"(pwm1_enable={res.pwm1_enable_lido}, pwm2_enable={res.pwm2_enable_lido})."
         )
         return 0
 
     grupos = tuple(g.strip() for g in args.allow_groups.split(",") if g.strip())
     controlador = ControladorVentoinhas(sys_root=sys_root)
-    servidor = ServidorSocketNitrofind(
+    servidor = ServidorSocketAsterd(
         args.socket,
         controlador,
         grupos_autorizados=grupos,
@@ -966,6 +974,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     sinal_anterior_int = signal.signal(signal.SIGINT, _tratar_sinal)
     try:
         servidor.servir_para_sempre()
+    except ErroControle as exc:
+        print(f"asterd: falha no serviço ou na restauração ao encerrar: {exc}", file=sys.stderr)
+        return 1
     finally:
         signal.signal(signal.SIGTERM, sinal_anterior_term)
         signal.signal(signal.SIGINT, sinal_anterior_int)

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from nitrofin.controle import (
+from aster.controle import (
     ControladorPwmAcer,
     ControladorVentoinhas,
     MotorCurvaTermica,
@@ -20,7 +20,7 @@ from nitrofin.controle import (
     percentual_para_pwm,
     pwm_para_percentual,
 )
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     CURVAS_PADRAO,
     ComandoInvalidoControle,
     ErroControle,

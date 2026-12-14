@@ -1,67 +1,37 @@
-# Nitrofin
+# Aster
 
-Monitor local **somente leitura** para o **Acer Nitro AN515-58** no **Bluefin LTS 10** (GNOME / GTK 4 + libadwaita).
+Painel GNOME para acompanhar temperaturas, ventoinhas, perfis e bateria em Linux. A interface nativa usa GTK 4 e libadwaita; a telemetria permanece somente leitura.
 
-> **Escopo da versão `v0.1.0` (Ciclo 1)**: o Nitrofin atua exclusivamente como **monitor sem privilégios** e empacotamento reversível em espaço de usuário. Ele **não** altera perfis térmicos ou de energia, **não** controla ventoinhas, **não** instala serviços privilegiados, **não** grava em `/usr` ou `/usr/local` e mantém o **Secure Boot**, o driver nativo `acer_wmi` e o controle automático do firmware intactos.
+## Abrir o painel
 
-## Executar agora (sem instalar)
-
-Como usuário comum, na raiz deste repositório:
+Na raiz do repositório:
 
 ```bash
-# Painel gráfico GNOME com leitura real dos sensores e TuneD
-python3 -B -m nitrofin.ui
-
-# Painel gráfico com dados simulados (cenários: normal, gpu_suspensa, sensores_ausentes, conflito_energia, leitura_invalida)
-python3 -B -m nitrofin.ui --simulado gpu_suspensa
-
-# Diagnóstico rápido em terminal (somente leitura)
-python3 -B diagnostico/nitrofin.py
+python3 -B -m aster.ui
 ```
 
-## Rodar a suíte de testes
+Para visualizar um cenário de demonstração:
 
 ```bash
-python3 -B -m unittest discover -s diagnostico -v
-python3 -B -m unittest discover -s tests -v
+python3 -B -m aster.ui --simulado gpu_suspensa
 ```
 
-## Empacotamento reversível em espaço de usuário
+Dados simulados são identificados na tela. A GPU suspensa e sensores ausentes aparecem como indisponíveis, sem leituras inventadas. O histórico usa somente amostras reais da sessão atual.
 
-O instalador opera sem `root`, recusa prefixos sob `/usr`, `/usr/local`, `/etc` ou `/lib`, e remove todos os artefatos (inclusive caches de atalho e ícone quando vazios) com `--uninstall`:
+## Controle de ventoinhas
+
+O painel solicita somente `StartUnit("asterd.service", "fail")`, depois de confirmar telemetria térmica real, válida e recente. A chamada permite autorização interativa; o próprio systemd consulta Polkit com os detalhes da unit e do verbo. As regras Polkit instaladas no sistema decidem a autorização efetiva: esses detalhes identificam a solicitação, mas não restringem sozinhos a política do sistema. O serviço não é habilitado no boot. Se a autorização demorar e a telemetria expirar, o serviço pode iniciar em modo automático; o painel mantém os controles bloqueados até uma nova leitura térmica válida e status real confirmado. Simulações, erros e leituras expiradas não habilitam controles. Fechar o painel não para o serviço.
+
+Quando o serviço está ativo, controles de ventoinhas usam o contrato de segurança de `asterd`. Consulte [a documentação de segurança](docs/validacao-ciclo-2.md) antes de operar o controle.
+
+## Instalação e suporte
+
+O instalador de usuário oferece pré-visualização, instalação, atualização e remoção reversível:
 
 ```bash
-# Pré-visualizar sem alterar nada
 ./scripts/instalar-usuario.sh --dry-run
-
-# Instalar em ~/.local (ou informe --prefix /caminho/descartavel)
 ./scripts/instalar-usuario.sh
-
-# Atualizar instalação existente
-./scripts/instalar-usuario.sh --update
-
-# Remover completamente (reversão limpa)
 ./scripts/instalar-usuario.sh --uninstall
 ```
 
-## Evidências da versão `v0.1.0`
-
-- **Observação real (Acer Nitro AN515-58 • Bluefin LTS 10 • kernel `7.2.11-300.fc45.x86_64` • BIOS `V2.21` • Secure Boot ativo)**:
-  - Leitura real sem privilégios de CPU, Sistema, GPU dedicada (tanto suspensa quanto ativa a `66 °C` sem inventar `0 °C`), duas ventoinhas (`auto`), bateria/AC, perfil térmico Acer (`acer-wmi`: `low-power`, `quiet`, `balanced`, `balanced-performance`, `performance`) e perfil de energia do sistema via **TuneD** por D-Bus (`tuned-ppd`, sem depender de `powerprofilesctl`).
-  - RGB de 4 zonas e limite de carga aparecem como `não detectado` com `acer_wmi` nativo e não expõem controles.
-  - Nenhum número de série, UUID ou identificador pessoal é coletado ou exibido.
-- **Resultado simulado**: `79/79` testes passando (`3` em `diagnostico/` + `76` em `tests/`, incluindo `35` testes independentes de segurança, privacidade, política AST somente leitura, bordas de sensores/symlinks e reversão limpa da instalação em prefixo descartável).
-- **Ensaio físico posterior ao Ciclo 1**: a coordenação reportou um único teste autorizado de Máximo por 5 s no AN515-58, com aumento de RPM e retorno confirmado a `auto`; isso não faz parte do monitor `v0.1.0` e não valida modos manuais, curvas ou uso prolongado. Os detalhes e a origem do relato estão em [docs/validacao-ciclo-2.md](docs/validacao-ciclo-2.md).
-- **Ainda sem validação**: inspeção visual interativa prolongada, suspensão/retomada real, GPU ativa após esse ensaio, outros modos ou ensaios físicos, outros modelos Acer e outros sistemas. Qualquer novo teste físico requer autorização específica, revisão de segurança e plano de interrupção e reversão. RGB e limite de carga continuam sem suporte detectado.
-
-## Documentação e governança
-
-- Compatibilidade de hardware e sistema operacional, com os limites de suporte: [docs/compatibilidade-hardware-os.md](docs/compatibilidade-hardware-os.md)
-- Decisão técnica (`nitro-control` vs. adaptação mínima) e contrato v1.0: [docs/arquitetura-ciclo-1.md](docs/arquitetura-ciclo-1.md)
-- Roadmap do Ciclo 1: [docs/roadmap.md](docs/roadmap.md)
-- Relatório independente de segurança e critérios de liberação: [docs/validacao-ciclo-1.md](docs/validacao-ciclo-1.md)
-- Fluxo Gitflow e padrões de commit: [CONTRIBUTING.md](CONTRIBUTING.md)
-
-## Créditos e licença
-
-O mapeamento de canais `sysfs`/`hwmon` e `platform-profile` segue a descoberta do [Nitro Control de thomasmartinoa](https://github.com/thomasmartinoa/nitro-control/blob/373b745895cf58c16dd424c133eaa3bf9d99843d/nitrocontrol/hw.py), preservando os créditos e a [licença MIT](LICENSE). Nitrofin é um projeto independente da Acer.
+Aster é um projeto independente da Acer. O escopo de hardware e sistema está em [compatibilidade](docs/compatibilidade-hardware-os.md); detalhes da migração estão em [migração Nitrofin → Aster](docs/migracao-nitrofin-aster.md).

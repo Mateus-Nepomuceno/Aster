@@ -1,6 +1,6 @@
 """Controlador PWM segregado para escrita exclusiva nos 4 arquivos `pwm*` do `acer_wmi`.
 
-Este é o ÚNICO módulo do Nitrofin autorizado a escrever em atributos PWM do
+Este é o ÚNICO módulo do Aster autorizado a escrever em atributos PWM do
 driver nativo `acer_wmi` (`pwm1`, `pwm2`, `pwm1_enable`, `pwm2_enable`), sempre
 com descoberta dinâmica do `hwmon` de nome `acer`, contenção estrita via
 `os.path.realpath` dentro de `sys_root` e validação de arquivo regular (`S_ISREG`).

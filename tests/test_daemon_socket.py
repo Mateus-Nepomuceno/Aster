@@ -1,4 +1,4 @@
-"""Testes simulados do servidor Unix socket `nitrofind`, `ClienteControleSocket` e CLI.
+"""Testes simulados do servidor Unix socket `asterd`, `ClienteControleSocket` e CLI.
 
 Todos os testes usam `TemporaryDirectory` para `sys_root` e socket Unix, nunca
 escrevendo em `/sys`, `/opt`, `/usr` ou `/etc` do computador real.
@@ -19,14 +19,15 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from nitrofin.controle import (
+from aster.controle import (
     ClienteControleSocket,
     ControladorVentoinhas,
-    ServidorSocketNitrofind,
+    ServidorSocketAsterd,
 )
-from nitrofin.controle_contrato import (
+from aster.controle_contrato import (
     AcessoNegadoControle,
     ComandoInvalidoControle,
+    ErroControle,
     ProtocoloClienteControle,
     ServicoIndisponivel,
 )
@@ -62,17 +63,17 @@ class TesteDaemonUnixSocket(unittest.TestCase):
             temp_cpu_mc=86000,  # Piso térmico 70%
             temp_gpu_mc=76000,  # Piso térmico 40%
         )
-        self.socket_path = self.base / "run" / "nitrofind.sock"
+        self.socket_path = self.base / "run" / "asterd.sock"
 
     def _subir_servidor_thread(
         self,
         *,
         grupos: tuple[str, ...] = (),
         uids: tuple[int, ...] | None = None,
-    ) -> tuple[ServidorSocketNitrofind, threading.Thread]:
+    ) -> tuple[ServidorSocketAsterd, threading.Thread]:
         ctrl = ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False)
         uids_finais = (os.geteuid(),) if uids is None else uids
-        servidor = ServidorSocketNitrofind(
+        servidor = ServidorSocketAsterd(
             self.socket_path,
             ctrl,
             grupos_autorizados=grupos,
@@ -92,9 +93,9 @@ class TesteDaemonUnixSocket(unittest.TestCase):
         modo_sock = stat.S_IMODE(self.socket_path.lstat().st_mode)
         self.assertEqual(modo_sock, 0o660)
 
-        # Testa resolução via variável NITROFIN_SOCKET
-        anterior = os.environ.get("NITROFIN_SOCKET")
-        os.environ["NITROFIN_SOCKET"] = str(self.socket_path)
+        # Testa resolução via variável ASTER_SOCKET
+        anterior = os.environ.get("ASTER_SOCKET")
+        os.environ["ASTER_SOCKET"] = str(self.socket_path)
         try:
             cliente = ClienteControleSocket()
             self.assertIsInstance(cliente, ProtocoloClienteControle)
@@ -138,13 +139,13 @@ class TesteDaemonUnixSocket(unittest.TestCase):
             self.assertEqual((self.pasta_acer / "pwm2_enable").read_text().strip(), "2")
         finally:
             if anterior is None:
-                os.environ.pop("NITROFIN_SOCKET", None)
+                os.environ.pop("ASTER_SOCKET", None)
             else:
-                os.environ["NITROFIN_SOCKET"] = anterior
+                os.environ["ASTER_SOCKET"] = anterior
 
     @unittest.skipIf(os.geteuid() == 0, "Teste de rejeição SO_PEERCRED exige usuário não-root.")
     def test_so_peercred_bloqueia_usuario_sem_grupo_autorizado(self) -> None:
-        self._subir_servidor_thread(grupos=("grupo_inexistente_nitrofin_999",), uids=())
+        self._subir_servidor_thread(grupos=("grupo_inexistente_aster_999",), uids=())
         cliente = ClienteControleSocket(self.socket_path)
 
         # Serviço está ativo (respondeu acesso_negado), distinguindo de ServicoIndisponivel
@@ -197,7 +198,7 @@ class TesteDaemonUnixSocket(unittest.TestCase):
                 sys.executable,
                 "-B",
                 "-m",
-                "nitrofin.controle.daemon",
+                "aster.controle.daemon",
                 "--socket",
                 str(self.socket_path),
                 "--sys-root",
@@ -247,7 +248,7 @@ class TesteDaemonUnixSocket(unittest.TestCase):
                 sys.executable,
                 "-B",
                 "-m",
-                "nitrofin.controle.daemon",
+                "aster.controle.daemon",
                 "--sys-root",
                 str(self.sys_root),
                 "--restore-auto",
@@ -265,8 +266,8 @@ class TesteDaemonUnixSocket(unittest.TestCase):
 
     def test_cli_restore_auto_retorna_codigo_1_quando_retorno_nao_confirmado(self) -> None:
         from unittest.mock import patch
-        from nitrofin.controle.daemon import main as daemon_main
-        from nitrofin.controle.hw_pwm import ResultadoEscritaPwm
+        from aster.controle.daemon import main as daemon_main
+        from aster.controle.hw_pwm import ResultadoEscritaPwm
 
         falso_res = ResultadoEscritaPwm(
             hwmon_acer="hwmon5",
@@ -277,9 +278,74 @@ class TesteDaemonUnixSocket(unittest.TestCase):
             pwm2_enable_lido=2,
             retorno_confirmado=False,
         )
-        with patch("nitrofin.controle.daemon.ControladorPwmAcer.aplicar_automatico", return_value=falso_res):
+        with patch("aster.controle.daemon.ControladorPwmAcer.aplicar_automatico", return_value=falso_res):
             rc = daemon_main(["--sys-root", str(self.sys_root), "--restore-auto"])
         self.assertEqual(rc, 1)
+
+    def test_startup_nao_publica_socket_se_pwm_enable_nao_confirmar_auto(self) -> None:
+        from unittest.mock import patch
+        from aster.controle.hw_pwm import ResultadoEscritaPwm
+
+        servidor = ServidorSocketAsterd(
+            self.socket_path,
+            ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False),
+            uids_autorizados=(os.geteuid(),),
+        )
+        retorno_incorreto = ResultadoEscritaPwm(
+            hwmon_acer="hwmon5",
+            modo_solicitado="auto",
+            pwm1_enable_escrito=2,
+            pwm2_enable_escrito=2,
+            pwm1_enable_lido=1,
+            pwm2_enable_lido=2,
+            retorno_confirmado=False,
+        )
+
+        with patch.object(servidor.controlador._pwm, "aplicar_automatico", return_value=retorno_incorreto):
+            with self.assertRaisesRegex(ErroControle, "não confirmado"):
+                servidor.servir_para_sempre()
+
+        self.assertFalse(self.socket_path.exists())
+        self.assertFalse(servidor.aguardar_pronto(timeout=0))
+        self.assertFalse(servidor.controlador.obter_status().servico_ativo)
+
+    def test_startup_nao_publica_socket_se_leitura_pwm_auto_gera_erro(self) -> None:
+        from unittest.mock import patch
+
+        servidor = ServidorSocketAsterd(
+            self.socket_path,
+            ControladorVentoinhas(self.sys_root, permitir_fallback_cpu=False),
+            uids_autorizados=(os.geteuid(),),
+        )
+
+        with patch.object(
+            servidor.controlador._pwm,
+            "aplicar_automatico",
+            side_effect=ErroControle("Falha simulada ao ler pwm2_enable."),
+        ):
+            with self.assertRaisesRegex(ErroControle, "Falha ao restaurar modo automático"):
+                servidor.servir_para_sempre()
+
+        self.assertFalse(self.socket_path.exists())
+        self.assertFalse(servidor.controlador.obter_status().servico_ativo)
+
+    def test_daemon_main_retorna_1_sem_traceback_se_restore_no_shutdown_falhar(self) -> None:
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from aster.controle.daemon import main as daemon_main
+
+        stderr = StringIO()
+        with patch(
+            "aster.controle.daemon.ServidorSocketAsterd.servir_para_sempre",
+            side_effect=ErroControle("Falha simulada ao restaurar automático no shutdown."),
+        ), redirect_stderr(stderr):
+            rc = daemon_main(["--sys-root", str(self.sys_root), "--socket", str(self.socket_path)])
+
+        self.assertEqual(rc, 1)
+        self.assertIn("falha no serviço ou na restauração ao encerrar", stderr.getvalue())
+        self.assertIn("Falha simulada ao restaurar automático", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
-"""Ponto de entrada CLI para executar o painel GNOME do Nitrofin.
+"""Ponto de entrada CLI para executar o painel GNOME do Aster.
 
 Exemplos:
-    python3 -B -m nitrofin.ui --simulado gpu_suspensa
-    python3 -B -m nitrofin.ui --simulado gpu_suspensa --simulado-controle ativo_auto
-    python3 -B -m nitrofin.ui --simulado conflito_energia --simulado-controle carga_alta_piso
-    python3 -B -m nitrofin.ui
+    python3 -B -m aster.ui --simulado gpu_suspensa
+    python3 -B -m aster.ui --simulado gpu_suspensa --simulado-controle ativo_auto
+    python3 -B -m aster.ui --simulado conflito_energia --simulado-controle carga_alta_piso
+    python3 -B -m aster.ui
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ import importlib
 import sys
 from collections.abc import Sequence
 
-from nitrofin.contrato import ProvedorLeitura
-from nitrofin.controle_contrato import ProtocoloClienteControle
-from nitrofin.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
-from nitrofin.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
+from aster.contrato import ProvedorLeitura
+from aster.controle_contrato import ProtocoloClienteControle
+from aster.controle_ficticio import CENARIOS_CONTROLE_FICTICIO, ClienteControleFicticio
+from aster.ficticio import CENARIOS_DISPONIVEIS, ProvedorFicticio
 
 
 def resolver_provedor(
@@ -27,7 +27,7 @@ def resolver_provedor(
     if cenario_simulado is not None:
         return ProvedorFicticio(cenario_simulado), None
 
-    for modulo_nome in ("nitrofin.adaptador", "nitrofin.adaptador.linux"):
+    for modulo_nome in ("aster.adaptador", "aster.adaptador.linux"):
         try:
             modulo = importlib.import_module(modulo_nome)
         except ImportError:
@@ -50,7 +50,7 @@ def resolver_cliente_controle(
     if cenario_simulado_controle is not None:
         return ClienteControleFicticio(cenario_simulado_controle), None
 
-    for modulo_nome in ("nitrofin.controle", "nitrofin.controle.cliente"):
+    for modulo_nome in ("aster.controle", "aster.controle.cliente"):
         try:
             modulo = importlib.import_module(modulo_nome)
         except ImportError:
@@ -71,8 +71,8 @@ def resolver_cliente_controle(
 
 def criar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="nitrofin.ui",
-        description="Painel GNOME do Nitrofin (GTK 4 + libadwaita).",
+        prog="aster.ui",
+        description="Painel GNOME do Aster (GTK 4 + libadwaita).",
     )
     parser.add_argument(
         "--simulado",
@@ -117,16 +117,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     if aviso_fallback:
         print(aviso_fallback, file=sys.stderr)
 
-    cliente_controle, aviso_controle = resolver_cliente_controle(args.simulado_controle)
-    if aviso_controle:
-        print(aviso_controle, file=sys.stderr)
+    if args.simulado_controle is not None:
+        cliente_controle, aviso_controle = resolver_cliente_controle(args.simulado_controle)
+        if aviso_controle:
+            print(aviso_controle, file=sys.stderr)
+    else:
+        # O modo real resolve e inicia o serviço depois de apresentar a janela,
+        # para não atrasar a interface com uma conexão síncrona ao socket.
+        cliente_controle = None
 
-    from nitrofin.ui.app import AplicacaoNitrofin
+    from aster.ui.app import AplicacaoAster
 
-    app = AplicacaoNitrofin(
+    app = AplicacaoAster(
         provedor=provedor,
         intervalo_segundos=args.intervalo,
         cliente_controle=cliente_controle,
+        iniciar_servico_ao_abrir=(
+            args.simulado is None
+            and args.simulado_controle is None
+            and aviso_fallback is None
+            and not isinstance(provedor, ProvedorFicticio)
+        ),
     )
     return int(app.run([]))
 

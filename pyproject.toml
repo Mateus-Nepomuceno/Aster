@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nitrofin"
+name = "aster"
 version = "0.1.0"
-description = "Monitor local somente leitura do Acer Nitro AN515-58 para Bluefin LTS (GNOME/GTK 4)"
+description = "Monitor e controle local seguro para Acer Nitro AN515-58 em Linux"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -17,10 +17,15 @@ classifiers = [
 ]
 
 [project.scripts]
-nitrofin-diag = "diagnostico.nitrofin:main"
+aster-diag = "diagnostico.aster:main"
+# Alias temporário do comando antigo; executa o diagnóstico Aster.
+nitrofin-diag = "diagnostico.aster:main"
 
 [project.gui-scripts]
-nitrofin = "nitrofin.ui.__main__:main"
+aster = "aster.ui.__main__:main"
+# Alias temporário do executável antigo; o pacote shim continua disponível.
+nitrofin = "aster.ui.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["nitrofin*", "diagnostico*"]
+# `nitrofin*` contém apenas o shim legado de importação.
+include = ["aster*", "nitrofin*", "diagnostico*"]
