@@ -292,6 +292,24 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         marcador_aster = self.prefix / "bin" / "asterd"
         marcador_aster.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         marcador_aster.chmod(0o755)
+        estado = self.base / "systemctl-state.json"
+        estado.write_text(
+            '{"legacy_enabled":"disabled","legacy_active":"inactive",'
+            '"aster_enabled":"disabled","aster_active":"inactive","reloads":0}',
+            encoding="utf-8",
+        )
+        update_sem_legado = subprocess.run(
+            ["bash", str(fixture_script), "--update", "--prefix", str(self.prefix),
+             "--systemd-dir", str(fake_systemd)],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "FAKE_SYSTEMCTL_STATE": str(estado)},
+        )
+        self.assertEqual(update_sem_legado.returncode, 0, update_sem_legado.stderr)
+        self.assertIn("Atualização concluída", update_sem_legado.stdout)
+        self.assertFalse(list((self.prefix / "lib").glob(".aster-backup-*")))
+        versao_aster_anterior = "#!/bin/sh\necho versao-anterior\nexit 0\n"
+        marcador_aster.write_text(versao_aster_anterior, encoding="utf-8")
+        marcador_aster.chmod(0o755)
 
         legacy_prefix = self.base / "legacy-nitrofin"
         legacy_bin = legacy_prefix / "bin" / "nitrofind"
@@ -322,7 +340,6 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         legacy_manifest.write_text(
             f"{legacy_bin}\n{legacy_unit}\n{legacy_prefix / 'lib'}\n", encoding="utf-8"
         )
-        estado = self.base / "systemctl-state.json"
         estado.write_text(
             '{"legacy_enabled":"enabled","legacy_active":"active",'
             '"aster_enabled":"disabled","aster_active":"inactive","reloads":0}',
@@ -339,7 +356,7 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         self.assertNotEqual(resultado.returncode, 0, resultado.stdout)
         self.assertIn("estado Nitrofin confirmados", resultado.stderr)
         self.assertIn("versão Aster anterior restaurada", resultado.stderr)
-        self.assertEqual(marcador_aster.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
+        self.assertEqual(marcador_aster.read_text(encoding="utf-8"), versao_aster_anterior)
         self.assertTrue(legacy_unit.is_file())
         self.assertTrue(legacy_bin.is_file())
         self.assertTrue(legacy_manifest.is_file())
@@ -363,7 +380,7 @@ with open(state_path, 'w', encoding='utf-8') as stream:
         )
         self.assertNotEqual(resultado_incompleto.returncode, 0, resultado_incompleto.stdout)
         self.assertIn("estado enabled/active confirmados", resultado_incompleto.stderr)
-        self.assertNotEqual(marcador_aster.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
+        self.assertNotEqual(marcador_aster.read_text(encoding="utf-8"), versao_aster_anterior)
         self.assertTrue(legacy_unit.is_file())
         self.assertTrue(legacy_bin.is_file())
         self.assertTrue(list((self.prefix / "lib").glob(".aster-backup-*")))

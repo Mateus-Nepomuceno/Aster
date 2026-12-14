@@ -372,7 +372,7 @@ validar_unit_legada() {
 }
 
 validar_caminhos_legados() {
-    local par arvore=0
+    local par originais=0 backups=0
     for par in "$LEGACY_PREFIX" "$LEGACY_BINDIR" "$LEGACY_BIN_DAEMON" \
                "$LEGACY_STATEDIR" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR" "$LEGACY_UNIT_FILE" \
                "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
@@ -380,15 +380,34 @@ validar_caminhos_legados() {
             return 1
         fi
     done
+    for par in "$LEGACY_UNIT_FILE" "$LEGACY_BIN_DAEMON" "$LEGACY_MANIFEST" "$LEGACY_LIBDIR"; do
+        if [ -e "$par" ] || [ -L "$par" ]; then
+            originais=$((originais + 1))
+        fi
+    done
+    for par in "$LEGACY_UNIT_BACKUP" "$LEGACY_BIN_BACKUP" "$LEGACY_MANIFEST_BACKUP" "$LEGACY_LIB_BACKUP"; do
+        if [ -e "$par" ] || [ -L "$par" ]; then
+            backups=$((backups + 1))
+        fi
+    done
+    # Ausência total é um estado válido para instalações sem Nitrofin legado;
+    # estados parciais continuam sendo recusados abaixo.
+    if [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; then
+        return 0
+    fi
+    if { [ "$originais" -ne 0 ] && [ "$originais" -ne 4 ]; } || \
+       { [ "$backups" -ne 0 ] && [ "$backups" -ne 4 ]; } || \
+       { [ "$originais" -eq 0 ] && [ "$backups" -eq 0 ]; }; then
+        echo "Erro: instalação/backup Nitrofin está parcial; recuperação não é segura." >&2
+        return 1
+    fi
     if [ -d "$LEGACY_LIBDIR" ]; then
         validar_arvore_sem_symlinks "$LEGACY_LIBDIR" "bibliotecas legadas" 1 || return 1
-        arvore=1
     fi
     if [ -d "$LEGACY_LIB_BACKUP" ]; then
         validar_arvore_sem_symlinks "$LEGACY_LIB_BACKUP" "backup de bibliotecas legadas" 1 || return 1
-        arvore=1
     fi
-    [ "$arvore" -eq 1 ]
+    return 0
 }
 
 restaurar_estado_legado() {
