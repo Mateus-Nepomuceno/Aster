@@ -593,7 +593,7 @@ class JanelaNitrofin(Adw.ApplicationWindow):
                 try:
                     estado_existente = cliente_existente.obter_status()
                 except AcessoNegadoControle:
-                    self._ativar_cliente_controle(cliente_existente)
+                    self._falha_acesso_socket()
                     return
                 else:
                     if estado_existente.servico_ativo:
@@ -606,8 +606,9 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         if self.linha_controle_inativo is not None:
             self.linha_controle_inativo.set_title("Aguardando autorização do sistema")
             self.linha_controle_inativo.set_subtitle(
-                "O Nitrofin solicitará permissão para iniciar o serviço de ventoinhas. "
-                "O serviço não será habilitado no boot."
+                "O Nitrofin solicitará permissão para iniciar o serviço. Ao iniciar, ele devolve "
+                "as ventoinhas ao automático do firmware e continua ativo mesmo após fechar a janela. "
+                "Não será habilitado no boot."
             )
         if self.botao_tentar_iniciar is not None:
             self.botao_tentar_iniciar.set_sensitive(False)
@@ -647,11 +648,9 @@ class JanelaNitrofin(Adw.ApplicationWindow):
                 try:
                     estado = cliente.obter_status()
                 except AcessoNegadoControle:
-                    # Inclui permissão do socket: o próximo passo exibirá o erro
-                    # de acesso no painel sem habilitar controles.
                     self._timer_socket_id = None
                     self._limite_espera_socket_us = None
-                    self._ativar_cliente_controle(cliente)
+                    self._falha_acesso_socket()
                     return False
                 except Exception:
                     # A confirmação ainda não chegou; mantém o estado pendente.
@@ -704,6 +703,23 @@ class JanelaNitrofin(Adw.ApplicationWindow):
         if self.linha_controle_inativo is not None:
             self.linha_controle_inativo.set_title("Serviço nitrofind indisponível")
             self.linha_controle_inativo.set_subtitle(mensagem)
+        if self.botao_tentar_iniciar is not None:
+            self.botao_tentar_iniciar.set_sensitive(True)
+            self.botao_tentar_iniciar.set_visible(True)
+
+    def _falha_acesso_socket(self) -> None:
+        """Mantém o painel somente leitura se não foi possível confirmar o status."""
+        self._cancelar_espera_socket()
+        self._inicio_servico_pendente = False
+        if self.spinner_inicio_servico is not None:
+            self.spinner_inicio_servico.stop()
+            self.spinner_inicio_servico.set_visible(False)
+        if self.linha_controle_inativo is not None:
+            self.linha_controle_inativo.set_title("Serviço ativo, mas sem permissão de leitura")
+            self.linha_controle_inativo.set_subtitle(
+                "O Nitrofin não conseguiu confirmar o status do serviço. Os controles permanecem "
+                "desabilitados até que a permissão do socket seja corrigida."
+            )
         if self.botao_tentar_iniciar is not None:
             self.botao_tentar_iniciar.set_sensitive(True)
             self.botao_tentar_iniciar.set_visible(True)

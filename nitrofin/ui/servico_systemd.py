@@ -33,7 +33,7 @@ def solicitar_inicio_nitrofind(callback: CallbackInicio) -> Gio.Cancellable:
             "/org/freedesktop/systemd1",
             "org.freedesktop.systemd1.Manager",
             "StartUnit",
-            GLib.Variant("(ss)", ("nitrofind.service", "replace")),
+            GLib.Variant("(ss)", ("nitrofind.service", "fail")),
             GLib.VariantType.new("(o)"),
             Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION,
             30000,
