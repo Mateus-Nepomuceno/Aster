@@ -58,7 +58,7 @@ Execução completa em `develop@04b3aa3` com **0 falhas, 0 skips e zero `Resourc
 - **Máximo por mais de 5 s, ciclos repetidos, carga prolongada e operação sob falhas:** não foram validados; o ensaio reportado não pode ser generalizado.
 - **Suspensão/retomada real**, recuperação após falha do serviço e comportamento após atualização de imagem Bluefin: não foram validados neste ensaio.
 - **Leitura real com a GPU dedicada RTX 3050 ativa:** permanece sem validação neste relatório.
-- **Outros modelos Acer, variantes Bluefin e instalação direta de CentOS Stream:** sem validação.
+- **Outros modelos Acer e instalação direta de CentOS Stream:** sem validação. Para a instalação Bluefin LTS 10 deste relatório, a referência OCI/canal não foi preservada; por isso, não é possível determinar se a evidência corresponde a `lts` ou `lts-hwe`, nem declarar cobertura geral de outras variantes.
 
 ---
 
